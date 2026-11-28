@@ -27,6 +27,12 @@ const archArg = process.argv.find((a) => a.startsWith('--arch='))?.slice('--arch
 const arches = archArg ? [archArg] : ['arm64', 'x64']
 
 const APP = 'Veejus.app'
+const VISION_WASM = ['node_modules', '@mediapipe', 'tasks-vision', 'wasm']
+const VISION_FILES = [
+  [VISION_WASM, 'vision_wasm_module_internal.js'],
+  [VISION_WASM, 'vision_wasm_module_internal.wasm'],
+  [['resources', 'models'], 'selfie_segmenter.tflite'],
+]
 const NAME = 'Veejus'
 const APP_ID = 'com.veejus.app'
 
@@ -73,6 +79,7 @@ function patchInfoPlist(xml) {
     CFBundleVersion: pkg.version,
     LSApplicationCategoryType: 'public.app-category.entertainment',
     NSMicrophoneUsageDescription: 'Veejus listens to your audio input to find the beat.',
+    NSCameraUsageDescription: 'Veejus shows your camera on the output as the Live Cam layer.',
     NSLocalNetworkUsageDescription:
       'Veejus uses the local network to sync tempo with Ableton Link.',
     NSBonjourServices: ['_ableton-link._udp'],
@@ -228,6 +235,11 @@ for (const arch of arches) {
   }
   if (!infoPlist) throw new Error('Electron.app/Contents/Info.plist not found in the Electron zip')
   out.push(fileEntry(`${APP}/Contents/Resources/app.asar`, asar, infoPlist))
+  // Live Cam's segmentation runtime and model (served by src/main/mediaProtocol.ts).
+  for (const [dir, name] of VISION_FILES) {
+    const data = readFileSync(join(root, ...dir, name))
+    out.push(fileEntry(`${APP}/Contents/Resources/vision/${name}`, data, infoPlist))
+  }
 
   const target = join(root, 'dist', `Veejus-${pkg.version}-mac-${arch}.zip`)
   writeFileSync(target, writeZip(out))

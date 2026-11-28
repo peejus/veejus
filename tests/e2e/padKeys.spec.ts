@@ -34,9 +34,9 @@ test('loaded pads are listed with their keys, current bank first', async () => {
   // Bank A: two clips on 1 and Q. Bank B: one on A.
   await pad(h.control, 'countdown.mp4').dragTo(h.control.locator('[data-pad="A1"]'))
   await pad(h.control, 'photo.jpg').dragTo(h.control.locator('[data-pad="A9"]'))
-  await h.control.getByRole('tab', { name: 'B' }).click()
+  await h.control.getByRole('tab', { name: 'B', exact: true }).click()
   await pad(h.control, 'wave.webp').dragTo(h.control.locator('[data-pad="B17"]'))
-  await h.control.getByRole('tab', { name: 'A' }).click()
+  await h.control.getByRole('tab', { name: 'A', exact: true }).click()
 
   await h.control.getByRole('button', { name: 'All shortcuts (?)' }).click()
   const banks = yourPads().locator('.your-pads-bank')
@@ -59,7 +59,10 @@ test('loaded pads are listed with their keys, current bank first', async () => {
 test('clicking a pad in the list switches bank and opens its editor', async () => {
   await yourPads().locator('[data-pad-row="B17"]').click()
   await expect(sheet()).toHaveCount(0)
-  await expect(h.control.getByRole('tab', { name: 'B' })).toHaveAttribute('aria-selected', 'true')
+  await expect(h.control.getByRole('tab', { name: 'B', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
   await expect(h.control.getByTestId('pad-editor')).toContainText('Pad B17')
 })
 

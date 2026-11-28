@@ -1908,3 +1908,165 @@ Some videos showed "Video has no picture track". They were HEVC (H.265). With th
 
 - The **Restart now** button isn't covered by a test, since the relaunched app would be outside Playwright's control.
 - Hardware decoding brings back the preload hitches measured in Phase 1 (1–3 frames per video preload), for all videos, not only HEVC.
+
+## Live Cam, Phase A: the camera as a layer (2026-11-28)
+
+Asked for: the first phase of the live camera feature (plan in `docs/LIVE_CAMERA_PLAN.md`): a camera pointed at the DJ, mixed with the clip layers, controlled from a separate Live Cam tab, working on Windows and macOS.
+
+### What was built
+
+- **Live Cam tab.** The top bar has a **Show | Live Cam** switch. Live Cam replaces the pads, mixer and library with the camera controls. The preview, tempo panel and context panel stay. A dot on the tab shows a running camera (green), a starting one (amber) or an error (red).
+- **Camera:** on/off, device (or the system default), resolution (480p, 720p, 1080p), mirror (on by default). The status line shows the camera's name, the size it actually delivers and the measured frame rate, or a plain-language error (permission off, with where to turn it on for each OS; camera busy; not found). A camera that disconnects shows an error, and Veejus tries again when a camera is plugged in.
+- **Camera in the mix:** opacity, blend mode, mute, fit (fill/crop, whole picture, stretch) and **Position in the mix**: under everything, above Background (the default), above Overlay A, above Overlay B, or on top. It dims or hides under a takeover like the layers below Takeover, and soloing a clip layer hides it. Master brightness, blackout and master effects apply to it.
+- **Permissions:** the output window may now capture video as well as audio (still only the output window). On macOS, Veejus asks for camera access, and the Mac app's Info.plist carries `NSCameraUsageDescription` (electron-builder and `package-mac.mjs`).
+- **Sets:** camera settings are saved (`camera`, optional, so older sets open). Opening a set never turns the camera on, and switching it on or off isn't an unsaved change.
+
+### Files
+
+- New: `src/shared/camera.ts`, `src/renderer/output/camera/cameraSource.ts`, `src/renderer/control/useCamera.ts`, `src/renderer/control/LiveCamView.tsx`, `docs/LIVE_CAMERA_PLAN.md`.
+- Changed: `src/shared/protocol.ts` (`setCamera`, `requestCameraDevices`, `cameraStatus`, `cameraDevices`), `src/shared/set.ts`, `src/main/index.ts` (permissions), `src/renderer/output/stage.ts` (mirror), `src/renderer/output/main.ts` (drawing the camera at its slot, overlay line, test hook), `src/renderer/control/App.tsx`, `useSet.ts`, `control.css`, `electron-builder.yml`, `scripts/package-mac.mjs`.
+
+### Tests
+
+- Unit (`tests/unit/camera.test.ts`, 12 tests): defaults, slot order, resolutions, guards for settings, status and device lists, choosing a camera by id, then by name, then the default, the new messages, and camera settings in sets (older sets open, damaged ones are reported, on/off isn't a change).
+- End-to-end (`tests/e2e/livecam.spec.ts`, 6 tests, with Chromium's fake camera): the tab and the camera starting off; turning it on draws it full-screen over the background; mute and opacity; Position in the mix puts a clip over or under it; settings saved in the set but never as on; turning it off clears the layer.
+- `tests/e2e/padKeys.spec.ts`: its bank-tab locators are now exact, since "Live Cam" also matches the bank tab named "A".
+
+### Manual test script
+
+1. Click **Live Cam**, then **Turn camera on**. Allow camera access if the OS asks (on a Mac: the first time only). The status shows your camera and its frame rate. The preview shows you, mirrored.
+2. Pick another camera and another resolution: the camera reopens, and the status shows the new size.
+3. Go to **Show** and play a clip on Background: the camera covers it. Back in Live Cam, set **Position in the mix** to **Under everything**: the clip covers the camera. Try opacity 50% or **Screen** blend with the camera above the clip.
+4. Fire a Takeover pad with "Others: dim": the camera dims too, unless it's **On top of everything**.
+5. Save the set, quit, start again: the camera settings are back, and the camera is off.
+6. Unplug a USB camera while it's on: the status shows _Camera disconnected_. Plug it back in: it comes back.
+
+### Known limits
+
+- The whole camera picture is one layer: you aren't separated from the room yet (Phase B), and effects can't be applied to the camera alone yet, only through the master chain.
+- Camera controls aren't MIDI-mappable yet (Phase D).
+- The camera can't be placed in a corner or resized like a pad clip; it fills the picture by its fit.
+- The mirror and macOS permission prompt were checked with the fake camera and on Windows only; a real Mac camera hasn't been tried on this machine.
+
+## Live Cam, Phase B: you and the room (2026-11-28)
+
+Asked for: Phase B of the Live Cam plan: separate the DJ from the background, and apply effects to each.
+
+### What was built
+
+- **You and the room.** The camera picture is now two layers, **you** and **the room**, each with opacity, blend, mute, its own **Position in the mix**, and its own **FX** chain: every existing effect and modulator, applied to that layer only. By default the room is above Background and you are above Overlay B, so Overlay A and B clips play between the room and you.
+- **Finding you automatically** (the default separation): a person-segmentation model (MediaPipe selfie segmenter) runs in a worker on each new camera frame, on the GPU (or the CPU if the GPU isn't available). The mask is smoothed over time and shaped by **Threshold**, **Soft edge**, **Grow / shrink** and **Steadiness**. The status line shows how often it finds you, how long each takes, and where it runs. The model and runtime ship with the app; nothing goes over the network.
+- **Green / blue screen** separation: the existing chroma key, with green, blue or a custom color, similarity, smoothness and spill. **Off** keeps the Phase A behaviour (the whole picture is the room).
+- **Room fill:** the room as it is (with a hole where you are), **Blurred** (adjustable), **A solid color**, or **Nothing** (you stand in front of whatever is below).
+- **Sets:** the new settings are saved. Sets saved with Phase A open with their camera layer as the room and separation off, so they look the same. Older effect settings without camera-layer chains still load.
+- **Packaging:** the model and the WASM runtime are bundled as `resources/vision` (electron-builder and `package-mac.mjs`). `@mediapipe/tasks-vision` is a dev dependency, since Vite bundles its JavaScript.
+
+### Files
+
+- New: `src/renderer/output/camera/segmenter.ts`, `segmenter.worker.ts`, `segmenterMessages.ts`, `resources/models/selfie_segmenter.tflite`, `fixtures/camera/greenscreen.mjpeg`.
+- Changed: `src/shared/camera.ts` (you / room config, mask settings, fills, upgrade of 1.1.0 settings), `src/shared/fx.ts` (`camFg` / `camBg` scopes, `SCOPE_NAMES`, `withAllScopes`), `src/shared/set.ts`, `src/shared/midi.ts`, `src/main/mediaProtocol.ts` (`veejus-media://vision/`), `src/renderer/output/stage.ts` (mask, key cut-out, fills, blur, mipmaps), `camera/cameraSource.ts`, `main.ts`, `src/renderer/control/LiveCamView.tsx`, `useCamera.ts`, `useFx.ts`, `FxPanel.tsx`, `App.tsx`, `control.css`, `electron.vite.config.mts` (ES module worker), `electron-builder.yml`, `scripts/package-mac.mjs`, `scripts/make-fixtures.mjs`.
+
+### Tests
+
+- Unit (`tests/unit/camera.test.ts`, now 15 tests): the you / room defaults and guards, mask edge shaping, upgrading Phase A camera settings, and effect configs without camera-layer chains.
+- End-to-end (`tests/e2e/livecam.spec.ts`, now 14 tests):
+  - With the fake test-pattern camera: the tab, on/off, the room as a layer, position in the mix, color, blur and no fill; the model loads, masks arrive at the camera rate at 256×144, both layers draw apart, the output stays above 50 fps; turning separation off stops the model; settings in sets.
+  - With a green-screen fake camera (`fixtures/camera/greenscreen.mjpeg`): you over the room and the hole where you are, color and no fill, a clip on Overlay A playing between the room and you, an effect on the room only, and its FX button.
+- `tests/e2e/packaged.spec.ts`: the packaged app now also starts the model from `resources/vision`.
+
+### Manual test script
+
+1. Live Cam → **Turn camera on**. **You and the room** shows _Finding you … times a second · on the GPU_.
+2. Set the room's fill to **A solid color**: you appear cut out over the color. Move your hands; adjust **Grow / shrink** and **Soft edge** until the edge looks right. If it flickers, raise **Steadiness**.
+3. Set the fill to **Nothing**, go to **Show** and play a clip on Background: you stand in front of it.
+4. Fire a pad on Overlay A: it plays between the room and you.
+5. Press **FX** on **The room**, add **Kaleidoscope** or **Feedback trails**: only the room changes. Press **FX** on **You** and add **RGB split**: only you change.
+6. With a green screen, choose **Green / blue screen** and compare.
+
+### Known limits
+
+- Person separation hasn't been tried with a real person on this machine. The tests use Chromium's fake cameras, which have no person in them; the model's output on real footage needs your check (step 2 above).
+- The mask is about one camera frame behind the picture, and its edge is a soft threshold of a 256-wide mask (no edge-aware upscaling yet). Fast movement can show a thin halo.
+- The room's blur also blurs you into it (it's the whole picture, blurred).
+- Camera controls still aren't MIDI-mappable (Phase D), and the watchdog doesn't yet lower the segmentation rate when frames drop.
+
+## Live Cam, Phase C: effects that follow you (2026-11-28)
+
+Asked for: Phase C of the Live Cam plan: mask-aware effects and quick looks.
+
+### What was built
+
+- **Five Live Cam effects**, in **+ Add effect** on every layer (labelled _Live Cam_):
+  - **Neon outline:** a colored glow just outside you, with a bright core and a softer halo; it flares every N beats (0 = steady). Brightness, width, hue.
+  - **Silhouette:** fills you with black, a color or white (one slider from dark through color to light), optionally stepping round the color wheel every N beats.
+  - **Clones:** 1–4 copies on each side, hue-shifted, behind you; they swing out and back over N beats.
+  - **Aura:** what's around you rises and fades like smoke, with a glowing edge; you stay on top, untinted.
+  - **Spotlight:** darkens everything except near you, with an optional flash on the beat. Made for the room.
+- They follow where you are on the picture, so they work on the room or the master too. Without the camera finding you they do nothing.
+- **Looks** in the Live Cam tab: **Neon Outline**, **Ghost Trails**, **Shadow**, **Clone Army**, **Aura** and **Spotlight**, each toggled onto the camera layer it suits, stackable, and editable under FX. The camera layers' and the master's FX panels list them too; clip layers' don't.
+
+### How
+
+- `Stage.drawYou` draws your cut-out each frame (half size, with mipmaps) and every effect pass samples it (`uYou`); its blurrier mip levels make glows and the spotlight's falloff cheap. It costs one half-size pass and a mipmap build per frame while you are separated.
+- The aura keeps a history pair per chain, like feedback trails, and counts towards the same 6-pair GPU budget.
+
+### Files
+
+- `src/shared/fx.ts` (effect types and parameters, `CAMERA_EFFECTS`, the looks and `CAMERA_PRESETS`), `src/renderer/output/effectShader.ts`, `src/renderer/output/stage.ts`, `src/renderer/output/main.ts`, `src/core/modulation/modulation.ts`, `src/renderer/control/FxPanel.tsx`, `src/renderer/control/LiveCamView.tsx`.
+
+### Tests
+
+- Unit (`tests/unit/camera.test.ts`, now 18 tests): camera effects fit four parameters with defaults in range, are skipped at zero (except the aura's history), and every look targets a camera layer with valid effects.
+- End-to-end (`tests/e2e/livecam.spec.ts`, now 22 tests), on the green-screen fake camera: the "you" image is drawn while separated; the outline glows just outside you; the silhouette turns you black or white; clones appear to both sides; the aura builds up above you while you stay red; the spotlight darkens the room far from you but not near; the effects do nothing with separation off; Looks buttons add and remove their effects on the right layers.
+- The output held 60 fps with each look on (fake camera, this machine).
+
+### Manual test script
+
+1. Live Cam, camera on, finding you. Click **Neon Outline**: a magenta glow hugs you and flares on each beat. Set a tempo (tap or audio) to see it lock.
+2. Add **Shadow**: you become black with a cyan edge. Add **Clone Army**: copies swing out on every other beat.
+3. Click **Spotlight**: the room goes dark except around you; it follows you as you move.
+4. Turn the Looks off. Under **FX** on You, add **Aura** and move: the glow rises off you. Add **Feedback / trails** instead (Ghost Trails) and wave your arms.
+5. Put **Neon outline** on the **Master** chain: the glow is drawn over everything, around you.
+
+### Known limits
+
+- Tried only with the fake cameras, not a real person: the look of each effect on real footage (and how well it follows a moving outline) needs your check.
+- Effects use where you were at the start of the frame: an effect that moves you (shake, zoom on your layer) doesn't move the outline with it.
+- Edge particles from the plan aren't built (see `docs/LIVE_CAMERA_PLAN.md`); Aura is the nearest effect.
+
+## Live Cam, Phase D: hardening (2026-11-28)
+
+Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradation, recovering from a lost camera, lining up the camera with the cut-out and the music, and performance and soak runs.
+
+### What was built
+
+- **Line up the cut-out with the picture** (on by default, in **You and the room**): the output shows the exact camera frame the model found you in, so the cut-out and its effects never trail your moves. It costs about one camera frame of delay. If finding you falls more than 3 frames behind (frames dropping), the picture stops waiting for it.
+- **Camera delay** (0–500 ms, in **Camera**): holds the camera picture back, to line your moves up with the music on the output or the stream.
+- **Losing the camera:** unplugged, or running with no picture for 2 seconds (a capture card with no signal), the last frame stays for half a second and fades out over a second. The status says _… Trying again…_ and Veejus retries every 3 seconds while the camera is switched on (also for a busy or missing camera, but not after camera access was refused). Plugging a camera in retries straight away.
+- **Graceful degradation:** when the output drops frames, the watchdog lowers how often you're found (15, then 10 times a second) before it renders the picture smaller. The quality pill and Diagnostics say so.
+- **MIDI learn:** the camera switch, You and The room opacity (faders) and mute, and the six Looks buttons can be mapped. Effect knobs on the camera layers already could.
+- **Performance and soak:** `perf.spec.ts` adds a 1080p Live Cam (finding you, three look passes) on top of its four 1080p layers and 11 effect passes. `npm run soak -- --camera` runs the soak test with the Live Cam on, effects on both camera layers, and the camera "unplugged" every 3 minutes.
+
+### Files
+
+- `src/renderer/output/camera/cameraSource.ts` (frame buffer, loss, fade, retry, stall detection), `segmenter.ts` / `segmenter.worker.ts` / `segmenterMessages.ts` (frame numbers, rate cap), `src/renderer/output/main.ts`, `src/core/watchdog.ts` (labels), `src/shared/camera.ts` (`syncMask`, `delayMs`, upgrading Phase B settings), `src/shared/midi.ts`, `src/renderer/control/useMidi.ts`, `App.tsx`, `LiveCamView.tsx`, `tests/e2e/perf.spec.ts`, `scripts/soak.mjs`.
+
+### Tests
+
+- Unit (`tests/unit/camera.test.ts`, now 20 tests): Phase B settings open with sync and delay defaults, delay limits, damaged settings rejected, and the camera MIDI targets (guards, continuous or press, labels).
+- End-to-end (`tests/e2e/livecam.spec.ts`, now 27 tests): the shown frame is never newer than the cut-out's and usually the same; switching sync off empties the buffer; a 300 ms delay holds the picture back 300 ms of frames; a lost camera holds, fades to nothing and comes back on its own with finding you running; watchdog level 2 caps finding you at 10 a second; MIDI learn maps the camera switch, the room fader and the Spotlight look, which then work from the controller.
+- Performance (`tests/e2e/perf.spec.ts`, with `npm run fixtures:perf`): 1920×1080, four layers + a 1080p camera finding you + 14 effect passes: **60.0 fps average, 59.9 fps lowest**, no dropped-frame samples.
+- Soak (`npm run soak -- --minutes 15 --camera`): 15 minutes with the Live Cam on (finding you, effects on both camera layers) and the camera unplugged 4 times: no crash, 59.89 fps average, one 2-second sample at 43 fps (at start-up, while the model loaded), 17,647 masks, the camera back running each time; memory levelled at about 1.6 GB (about 150 MB more than the soaks without the camera) and ended below its peak. The script marks it CHECK because its memory-trend rule (under 50 MB/hour either way) is meant for 60-minute runs; over this short window memory fell.
+
+### Manual test script
+
+1. Live Cam, camera on, finding you. Wave a hand fast with **Neon Outline** on: the glow stays on the hand. Untick **Line up the cut-out with the picture**: the glow trails slightly behind.
+2. Play music through the audio input and watch the output: if your moves look early against the beat, raise **Camera delay** until they match.
+3. Unplug the USB camera: the picture holds, fades out, and the status says it's trying again. Plug it back in: it comes back by itself.
+4. MIDI learn: click **Turn camera on**, a Looks button and the room's opacity slider, pressing a pad or moving a fader after each. Leave learn: the controller now switches the camera, the look and the room's fade.
+
+### Known limits
+
+- The soak ran 15 minutes, not 60, and with the fake camera; a long run with a real camera is worth doing before a show.
+- With sync on, the camera picture runs about one frame (33–50 ms) behind live; switch sync off for the lowest latency.
+- Buffering keeps copies of recent frames: at 1080p, a 500 ms delay holds about 30 frames (about 250 MB of GPU memory at 60 fps). Keep the delay as short as works.

@@ -7,6 +7,7 @@
 import { isAnalysisSettings, isAudioSource, type AnalysisSettings, type AudioSource } from './audio'
 import { isBeatSettings, type BeatSettings } from './beat'
 import { isAutoPlaySettings, type AutoPlaySettings } from './autoplay'
+import { readCameraConfig, type CameraConfig } from './camera'
 import { isFxConfig, type FxConfig } from './fx'
 import { isLayersConfig, isMasterSettings, type LayersConfig, type MasterSettings } from './layers'
 import { isMidiSettings, type MidiSettings } from './midi'
@@ -66,15 +67,18 @@ export interface VeejusSet {
   output: OutputOptions
   /** Auto-play settings (added after version 1 shipped, so optional). */
   autoPlay?: AutoPlaySettings
+  /** Live camera settings (added later, so optional). Opening a set never turns it on. */
+  camera?: CameraConfig
 }
 
 /** The parts that describe the show, for comparing sets ("unsaved changes?"). */
-/** Switching auto-play on or off isn't an unsaved change; its settings are. */
+/** Switching auto-play or the camera on or off isn't an unsaved change; their settings are. */
 export const setFingerprint = (s: VeejusSet) =>
   JSON.stringify({
     ...s,
     savedAt: '',
     autoPlay: s.autoPlay ? { ...s.autoPlay, enabled: false } : undefined,
+    camera: s.camera ? { ...s.camera, enabled: false } : undefined,
   })
 
 // ---- Moving media -------------------------------------------------------------------
@@ -179,5 +183,10 @@ export function checkSet(v: unknown): { ok: true; set: VeejusSet } | { ok: false
     return fail('audio settings')
   if (!isOutputOptions(v.output)) return fail('output options')
   if (v.autoPlay !== undefined && !isAutoPlaySettings(v.autoPlay)) return fail('auto-play settings')
-  return { ok: true, set: v as unknown as VeejusSet }
+  let camera: CameraConfig | undefined
+  if (v.camera !== undefined) {
+    camera = readCameraConfig(v.camera) ?? undefined
+    if (!camera) return fail('camera settings')
+  }
+  return { ok: true, set: { ...v, ...(camera ? { camera } : {}) } as unknown as VeejusSet }
 }

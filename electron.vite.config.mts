@@ -27,6 +27,8 @@ export default defineConfig({
     root: resolve(import.meta.dirname, 'src/renderer'),
     resolve: { alias },
     plugins: [react()],
+    // The Live Cam segmentation worker is an ES module (MediaPipe loads its runtime by import()).
+    worker: { format: 'es' },
     build: {
       rollupOptions: {
         input: {

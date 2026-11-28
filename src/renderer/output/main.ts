@@ -15,6 +15,7 @@ import { BAND_NAMES } from '@shared/audio'
 import {
   DEFAULT_LAYERS_CONFIG,
   DEFAULT_MASTER,
+  DEFAULT_PLACEMENT,
   LAYER_IDS,
   LAYER_NAMES,
   type LayerId,
@@ -23,7 +24,14 @@ import {
 } from '@shared/layers'
 import type { PadSource } from '@shared/pads'
 import { AUTO_PAD_ID, PHOTO_FX_TYPES, type AutoSource, type PhotoFxType } from '@shared/autoplay'
-import { FX_SCOPES, defaultParams, emptyFxConfig, type FxConfig, type FxScope } from '@shared/fx'
+import {
+  FX_SCOPES,
+  defaultParams,
+  emptyFxConfig,
+  withAllScopes,
+  type FxConfig,
+  type FxScope,
+} from '@shared/fx'
 import { resolveChain, type ModContext, type ResolvedChain } from '@core/modulation/modulation'
 import { HOP_SIZE } from '@core/audio/analyzer'
 import { BeatEngine } from '@core/beat/beatEngine'
@@ -35,6 +43,17 @@ import { MediaManager } from './media/mediaManager'
 import { Stage } from './stage'
 import { ExternalClock } from './externalClock'
 import { Watchdog } from '@core/watchdog'
+import { placeClip, type Transform } from '@core/placement'
+import {
+  CAMERA_SLOT_LABELS,
+  SEPARATION_LABELS,
+  cameraDrawsAfter,
+  maskEdges,
+  type CameraLayerId,
+} from '@shared/camera'
+import { CameraSource } from './camera/cameraSource'
+import { Segmenter } from './camera/segmenter'
+import type { CameraDraw, StageTexture } from './stage'
 
 const bridge = (window as unknown as { veejus: OutputBridge }).veejus
 
@@ -47,6 +66,8 @@ const PREVIEW_WIDTH = 320
 /** Preview monitor at watchdog level 1. */
 const PREVIEW_INTERVAL_REDUCED_MS = 1000 / 6
 const PREVIEW_WIDTH_REDUCED = 200
+/** Live Cam masks per second at each watchdog level. */
+const SEGMENT_RATE_BY_LEVEL = [30, 15, 10, 10]
 /** Render scale at watchdog level 3. */
 const DEGRADED_RENDER_SCALE = 0.75
 const MB = 1024 * 1024
@@ -236,6 +257,183 @@ const audio = new AudioEngine({
   onDevices: (devices) => bridge.sendToControl({ type: 'audioDevices', devices }),
 })
 
+// ---- live camera ---------------------------------------------------------------
+
+const camera = new CameraSource(stage, {
+  onStatus: (status) => {
+    // A camera (re)starting: the old mask doesn't fit the new picture.
+    if (status.state === 'starting') seg.reset()
+    bridge.sendToControl({ type: 'cameraStatus', status })
+  },
+  onDevices: (devices) => bridge.sendToControl({ type: 'cameraDevices', devices }),
+})
+// (The camera reports status only after it starts, so `seg` exists by then.)
+const seg = new Segmenter(stage, (s) => camera.setSeparation(s))
+let lastFedSeq = -1
+
+/** What each camera layer did on the last frame (tests and diagnostics). */
+interface CamLayerDebug {
+  part: CameraDraw['part'] | null
+  opacity: number
+  transform: Transform | null
+}
+const camDebug: Record<CameraLayerId, CamLayerDebug> = {
+  camFg: { part: null, opacity: 0, transform: null },
+  camBg: { part: null, opacity: 0, transform: null },
+}
+
+/** This frame's camera picture and person mask (null: the camera isn't showing anything). */
+let camFrame: { tex: StageTexture; mask: StageTexture | null } | null = null
+
+/** Run the segmenter while it's needed, and feed it new camera frames. */
+function updateSegmenter(now: number): void {
+  const c = camera.currentConfig
+  const running = camera.currentStatus.state === 'running'
+  // While a lost camera's last frame fades out, its last mask stays too.
+  const want = c.enabled && c.separation === 'person' && (running || camera.fading)
+  if (want && !seg.running) seg.start()
+  else if (!want && seg.running) seg.stop()
+  if (!want || !running) return
+  seg.smoothing = c.mask.smoothing
+  // Buffering: feed the newest copied frame, so each mask names the exact frame it came from.
+  const buffered = camera.newestBuffered
+  const frameSeq = buffered ? buffered.seq : camera.frameSeq
+  const source = buffered ? buffered.bitmap : camera.element
+  if (seg.feed(source, frameSeq, frameSeq !== lastFedSeq, now)) lastFedSeq = frameSeq
+}
+
+/** Whether the camera keeps recent frames: for a delay, or to line the picture up with the cut-out. */
+function cameraBuffers(): boolean {
+  const c = camera.currentConfig
+  return c.enabled && (c.delayMs > 0 || (c.separation === 'person' && c.syncMask))
+}
+
+function prepareCamera(): void {
+  camFrame = null
+  const c = camera.currentConfig
+  camera.setBuffering(cameraBuffers())
+  if (!c.enabled) return
+  // The mask first: with sync on, the picture shown is the frame that mask was made from.
+  const mask = c.separation === 'person' ? seg.maskTexture() : null
+  const pick = {
+    delayMs: c.delayMs,
+    syncSeq: c.separation === 'person' && c.syncMask && mask ? seg.maskSeq : null,
+  }
+  const tex = camera.frameTexture(c.bg.fill === 'blur' && !c.bg.muted, pick)
+  if (!tex) return
+  camFrame = { tex, mask }
+}
+
+/** A camera layer's opacity this frame (0 = don't draw). It mixes like a clip layer. */
+function camLayerOpacity(id: CameraLayerId, takeover: boolean): number {
+  const c = camera.currentConfig
+  const l = id === 'camFg' ? c.fg : c.bg
+  if (!c.enabled || l.muted) return 0
+  // Soloing a clip layer means "only that one".
+  if (LAYER_IDS.some((x) => layersConfig.layers[x].solo)) return 0
+  let a = clamp01(l.opacity + (resolved?.[id].opacity ?? 0)) * camera.fade()
+  if (takeover && l.slot !== 'top') {
+    if (layersConfig.takeoverMode === 'hide') return 0
+    if (layersConfig.takeoverMode === 'dim') a *= 1 - layersConfig.takeoverDim
+  }
+  return a
+}
+
+/** Mip level for the room blur: 0..1 is a gentle to a heavy blur. */
+const blurLod = (amount: number) => 1 + amount * 5
+
+/** Is the picture split into you and the room this frame? */
+function cameraSeparated(): boolean {
+  const c = camera.currentConfig
+  return c.separation === 'key' || (c.separation === 'person' && !!camFrame?.mask)
+}
+
+/** Where a camera layer's picture goes: its fit, plus its chain's modulated motion. */
+function camTransform(id: CameraLayerId, tex: StageTexture): Transform {
+  const c = camera.currentConfig
+  const { width, height } = stage.size
+  const t = placeClip(tex.width, tex.height, width, height, { ...DEFAULT_PLACEMENT, fit: c.fit })
+  const off = resolved?.[id]
+  if (off) {
+    const k = Math.max(0, 1 + off.scale)
+    t.w *= k
+    t.h *= k
+    t.rotation += (off.rotation * Math.PI) / 180
+    t.cx += off.x * width
+    t.cy += off.y * height
+  }
+  return t
+}
+
+/** How a camera layer is cut out and filled. */
+function camDraw(part: CameraDraw['part']): CameraDraw {
+  const c = camera.currentConfig
+  const fill = part === 'fg' ? 'camera' : c.bg.fill
+  const edges = maskEdges(c.mask)
+  return {
+    part,
+    mask: c.separation === 'person' ? (camFrame?.mask?.tex ?? null) : null,
+    maskLo: edges.lo,
+    maskHi: edges.hi,
+    fill: fill === 'blur' ? 'blur' : fill === 'color' ? 'color' : 'picture',
+    fillColor: c.bg.color,
+    blurLod: blurLod(c.bg.blur),
+  }
+}
+
+/** Tell the effects where you are this frame (for the Live Cam effects, on any layer). */
+function drawYouMask(): void {
+  const f = camFrame
+  if (!f || !cameraSeparated()) return
+  const c = camera.currentConfig
+  stage.drawYou(
+    f.tex,
+    camTransform('camFg', f.tex),
+    camDraw('fg'),
+    c.separation === 'key' ? c.key : null,
+    c.mirror,
+  )
+}
+
+function drawCameraLayer(id: CameraLayerId, takeover: boolean, fxBeat: number): void {
+  const dbg = camDebug[id]
+  dbg.part = null
+  dbg.transform = null
+  dbg.opacity = 0
+  const f = camFrame
+  if (!f) return
+  const c = camera.currentConfig
+  const separated = cameraSeparated()
+  // Until the first mask arrives, the room is the whole picture and you aren't drawn apart.
+  if (id === 'camFg' && !separated) return
+  if (id === 'camBg' && c.bg.fill === 'none') return
+  const l = id === 'camFg' ? c.fg : c.bg
+  const opacity = camLayerOpacity(id, takeover)
+  if (opacity <= 0) return
+  const t = camTransform(id, f.tex)
+  const part: CameraDraw['part'] = id === 'camFg' ? 'fg' : separated ? 'bg' : 'whole'
+  stage.drawLayer(f.tex, t, {
+    opacity,
+    blend: l.blend,
+    key: c.separation === 'key' && part !== 'whole' ? c.key : null,
+    mirror: c.mirror,
+    fx: { scope: id, effects: resolved?.[id].effects ?? [], beat: fxBeat },
+    camera: camDraw(part),
+  })
+  dbg.part = part
+  dbg.opacity = opacity
+  dbg.transform = t
+}
+
+/** Draw the camera layers whose slot is right after clip layer `after` (null = the bottom). */
+function drawCameraAt(after: LayerId | null, takeover: boolean, fxBeat: number): void {
+  const c = camera.currentConfig
+  if (!c.enabled) return
+  // In the same slot the room goes under you.
+  if (cameraDrawsAfter(c.bg.slot) === after) drawCameraLayer('camBg', takeover, fxBeat)
+  if (cameraDrawsAfter(c.fg.slot) === after) drawCameraLayer('camFg', takeover, fxBeat)
+}
+
 function sendBeatState(now = performance.now()): void {
   bridge.sendToControl({ type: 'beatState', state: beat.state(now) })
 }
@@ -392,7 +590,15 @@ function fxLiveValues(fx: Record<FxScope, ResolvedChain>): FxLiveValues {
     const values: Record<string, number> = {}
     for (const { target } of mods) {
       if (target === 'opacity') {
-        const base = scope === 'master' ? master.brightness : layersConfig.layers[scope].opacity
+        const cam = camera.currentConfig
+        const base =
+          scope === 'master'
+            ? master.brightness
+            : scope === 'camFg'
+              ? cam.fg.opacity
+              : scope === 'camBg'
+                ? cam.bg.opacity
+                : layersConfig.layers[scope].opacity
         values[target] = clamp01(base + r.opacity)
       } else if (target === 'scale' || target === 'rotation' || target === 'x' || target === 'y') {
         values[target] = r[target]
@@ -491,7 +697,7 @@ bridge.onControlMessage((msg) => {
       master = { ...msg.master }
       break
     case 'setFx':
-      fxConfig = structuredClone(msg.config)
+      fxConfig = withAllScopes(structuredClone(msg.config))
       break
     case 'setOutputOptions':
       stage.setOptions(msg.options)
@@ -506,6 +712,7 @@ bridge.onControlMessage((msg) => {
       const cur = layers[PREVIEW_LAYER].current
       if (cur?.started) bridge.sendToControl({ type: 'clipStarted', id: cur.id, waitFrames: 0 })
       bridge.sendToControl({ type: 'audioStatus', status: audio.currentStatus })
+      bridge.sendToControl({ type: 'cameraStatus', status: camera.currentStatus })
       sendBeatState()
       sendTriggerState()
       sendLayerState(true)
@@ -532,6 +739,12 @@ bridge.onControlMessage((msg) => {
       break
     case 'requestAudioDevices':
       void audio.listDevices()
+      break
+    case 'setCamera':
+      camera.setConfig(msg.config)
+      break
+    case 'requestCameraDevices':
+      void camera.listDevices()
       break
   }
 })
@@ -572,6 +785,7 @@ function updateOverlay(): void {
     `size   ${width}x${height}\n` +
     `bg     ${rgbToHex(background)}  master ${Math.round(master.brightness * 100)}%${master.blackout ? ' BLACKOUT' : ''}\n` +
     `layers\n${layerLines}\n` +
+    cameraOverlayText() +
     `fx     ${stage.passesLastFrame} effect passes, ${stage.historyCount} trail buffers\n` +
     `media  ${m.readyClips} ready, ${m.loadingClips} loading\n` +
     `       images ${(m.imageBytes / MB).toFixed(0)}/${(m.imageBudgetBytes / MB).toFixed(0)} MB, ` +
@@ -579,6 +793,27 @@ function updateOverlay(): void {
     audioOverlayText() +
     '\n' +
     beatOverlayText()
+}
+
+function cameraOverlayText(): string {
+  const st = camera.currentStatus
+  if (st.state === 'off') return ''
+  const c = camera.currentConfig
+  if (st.state !== 'running') return `camera ${st.state}${st.error ? `: ${st.error}` : ''}\n`
+  const sep = st.separation
+  const sepText =
+    c.separation !== 'person'
+      ? SEPARATION_LABELS[c.separation].toLowerCase()
+      : !sep
+        ? 'finding you: off'
+        : sep.state === 'running'
+          ? `finding you: ${sep.fps ?? 0}/s, ${sep.ms ?? '?'} ms (${sep.delegate})`
+          : `finding you: ${sep.state}${sep.error ? `: ${sep.error}` : ''}`
+  return (
+    `camera ${st.label} ${st.width}x${st.height} @ ${st.fps ?? '?'} fps\n` +
+    `       ${sepText}; room ${CAMERA_SLOT_LABELS[c.bg.slot].toLowerCase()}, ` +
+    `you ${CAMERA_SLOT_LABELS[c.fg.slot].toLowerCase()}\n`
+  )
 }
 
 function beatOverlayText(): string {
@@ -616,15 +851,21 @@ let watchdogPinned = false
 function applyDegradeLevel(level: number): void {
   watchdog.level = level
   stage.setRenderScale(level >= 3 ? DEGRADED_RENDER_SCALE : 1)
+  // Finding you eases off before the picture is rendered smaller.
+  seg.maxPerSecond = SEGMENT_RATE_BY_LEVEL[Math.min(level, SEGMENT_RATE_BY_LEVEL.length - 1)]!
   bridge.sendToControl({ type: 'health', health: health() })
 }
 
 function health(): OutputHealth {
   // Render targets dominate GPU memory; clip textures add one frame per layer.
-  const clipBytes = LAYER_IDS.reduce((n, id) => {
-    const c = layers[id].current?.clip
-    return n + (c ? c.width * c.height * 4 : 0)
-  }, 0)
+  const cam = camera.size
+  const clipBytes = LAYER_IDS.reduce(
+    (n, id) => {
+      const c = layers[id].current?.clip
+      return n + (c ? c.width * c.height * 4 : 0)
+    },
+    cam.width * cam.height * 4,
+  )
   return {
     level: watchdog.level,
     gpuMB: Math.round((stage.targetBytes + clipBytes) / (1024 * 1024)),
@@ -659,6 +900,10 @@ function frame(now: number): void {
   const takeover = takeoverActive()
   const pauseBelow = takeover && layersConfig.takeoverMode === 'pause'
   stage.beginFrame(background)
+  updateSegmenter(now)
+  prepareCamera()
+  drawYouMask()
+  drawCameraAt(null, takeover, fxBeat)
   for (const id of LAYER_IDS) {
     const layer = layers[id]
     layer.setPaused(pauseBelow && id !== 'takeover')
@@ -670,6 +915,7 @@ function frame(now: number): void {
       offset: fx[id],
       fx: { scope: id, effects: fx[id].effects, beat: fxBeat },
     })
+    drawCameraAt(id, takeover, fxBeat)
   }
   const m = fx.master
   stage.endFrame(
@@ -814,6 +1060,23 @@ function frame(now: number): void {
         barOffset: beat.clock.barOffsetBeats,
       },
       takeoverActive: takeover,
+      camera: {
+        status: camera.currentStatus,
+        config: camera.currentConfig,
+        size: camera.size,
+        layers: structuredClone(camDebug),
+        masks: seg.masksReceived,
+        maskSize: seg.lastMaskSize,
+        hasMask: !!camFrame?.mask,
+        youDrawn: stage.youDrawn,
+        maskRateCap: seg.maxPerSecond,
+        buffered: camera.bufferedCount,
+        shownSeq: camera.shownSeq,
+        maskSeq: seg.maskSeq,
+        frameSeq: camera.frameSeq,
+        fade: camera.fade(),
+        retries: camera.retries,
+      },
       current: cur
         ? {
             id: cur.id,
@@ -840,6 +1103,8 @@ function frame(now: number): void {
     new Promise<{ px: number[] | null; beat: number }>((resolve) =>
       pixelRequests.push({ fx, fy, resolve: (px, beat) => resolve({ px, beat }) }),
     ),
+  /** Act as if the camera had been unplugged (tests). */
+  simulateCameraLoss: () => camera.simulateLoss(),
   /** Force a degradation level (tests); null hands control back to the watchdog. */
   setDegradeLevel: (level: number | null) => {
     watchdogPinned = level !== null

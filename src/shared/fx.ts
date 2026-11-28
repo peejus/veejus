@@ -1,6 +1,7 @@
 /** Effects, modulators and presets shared by control, output and tests (Phase 6). */
 
-import { LAYER_IDS, type LayerId } from './layers'
+import { LAYER_IDS, LAYER_NAMES, type LayerId } from './layers'
+import { CAMERA_LAYER_IDS, CAMERA_LAYER_NAMES, type CameraLayerId } from './camera'
 
 // ---- Effects ------------------------------------------------------------------
 
@@ -23,8 +24,24 @@ export const EFFECT_TYPES = [
   'slice',
   'twirl',
   'mystify',
+  // Live Cam: these follow where you are in the picture (the camera's cut-out of you), on any
+  // layer. Without the camera finding you they do nothing.
+  'outline',
+  'silhouette',
+  'clones',
+  'aura',
+  'spotlight',
 ] as const
 export type EffectType = (typeof EFFECT_TYPES)[number]
+
+/** Effects that need the live camera to find you (they do nothing without it). */
+export const CAMERA_EFFECTS: readonly EffectType[] = [
+  'outline',
+  'silhouette',
+  'clones',
+  'aura',
+  'spotlight',
+]
 
 export interface ParamSpec {
   name: string
@@ -184,6 +201,56 @@ export const EFFECT_DEFS: Record<EffectType, { label: string; params: ParamSpec[
       p('punch', 'Beat punch', 0, 1, 0.01, 0.6),
     ],
   },
+  outline: {
+    label: 'Neon outline (Live Cam)',
+    params: [
+      p('amount', 'Brightness', 0, 2, 0.01, 1),
+      // Glow width, as a fraction of the picture height.
+      p('width', 'Width', 0.002, 0.08, 0.001, 0.025),
+      p('hue', 'Color (hue)', 0, 360, 1, 300),
+      // Flares on each beat cycle; 0 = steady.
+      p('beats', 'Beats per pulse', 0, 16, 0.25, 1),
+    ],
+  },
+  silhouette: {
+    label: 'Silhouette (Live Cam)',
+    params: [
+      p('amount', 'Mix', 0, 1, 0.01, 1),
+      p('hue', 'Color (hue)', 0, 360, 1, 280),
+      // 0 = black (a shadow), 0.5 = full color, 1 = white.
+      p('light', 'Dark / color / light', 0, 1, 0.01, 0),
+      // Steps the hue round the color wheel every N beats; 0 = one color.
+      p('beats', 'Beats per color change', 0, 16, 0.25, 0),
+    ],
+  },
+  clones: {
+    label: 'Clones (Live Cam)',
+    params: [
+      p('amount', 'Clone opacity', 0, 1, 0.01, 0.7),
+      p('count', 'Clones each side', 1, 4, 1, 2),
+      p('spread', 'Spread', 0, 0.5, 0.01, 0.2),
+      // Clones swing out and back over N beats; 0 = they stay put.
+      p('beats', 'Beats per swing', 0, 16, 0.25, 2),
+    ],
+  },
+  aura: {
+    label: 'Aura (Live Cam)',
+    params: [
+      p('amount', 'Trail', 0, 0.98, 0.01, 0.9),
+      p('rise', 'Rise speed', 0, 0.02, 0.0005, 0.006),
+      p('hue', 'Color (hue)', 0, 360, 1, 190),
+      p('glow', 'Glow', 0, 2, 0.01, 1),
+    ],
+  },
+  spotlight: {
+    label: 'Spotlight (Live Cam)',
+    params: [
+      p('amount', 'Darkness', 0, 1, 0.01, 0.85),
+      p('radius', 'Light spread', 0, 1, 0.01, 0.5),
+      // Brightens on each beat cycle; 0 = steady.
+      p('beats', 'Beats per flash', 0, 16, 0.25, 0),
+    ],
+  },
 }
 
 export interface EffectInstance {
@@ -263,8 +330,14 @@ export interface FxChain {
   mods: Modulator[]
 }
 
-export const FX_SCOPES = [...LAYER_IDS, 'master'] as const
-export type FxScope = LayerId | 'master'
+export const FX_SCOPES = [...LAYER_IDS, ...CAMERA_LAYER_IDS, 'master'] as const
+export type FxScope = LayerId | CameraLayerId | 'master'
+
+export const SCOPE_NAMES: Record<FxScope, string> = {
+  ...LAYER_NAMES,
+  ...CAMERA_LAYER_NAMES,
+  master: 'Master',
+}
 
 export type FxConfig = Record<FxScope, FxChain>
 
@@ -302,8 +375,25 @@ export const PRESET_IDS = [
   'photoSlice',
   'photoTwirl',
   'mystify',
+  // Live Cam looks.
+  'neonDj',
+  'ghostTrails',
+  'shadowDj',
+  'cloneArmy',
+  'auraRise',
+  'spotlight',
 ] as const
 export type PresetId = (typeof PRESET_IDS)[number]
+
+/** The Live Cam looks, and the camera layer each is made for. */
+export const CAMERA_PRESETS: Partial<Record<PresetId, 'camFg' | 'camBg'>> = {
+  neonDj: 'camFg',
+  ghostTrails: 'camFg',
+  shadowDj: 'camFg',
+  cloneArmy: 'camFg',
+  auraRise: 'camFg',
+  spotlight: 'camBg',
+}
 
 export const PRESET_LABELS: Record<PresetId, { label: string; hint: string }> = {
   kickBump: { label: 'Kick Bump', hint: 'Scale +10% on every kick' },
@@ -318,6 +408,12 @@ export const PRESET_LABELS: Record<PresetId, { label: string; hint: string }> = 
   photoSlice: { label: 'Photo Slice', hint: 'Strips slide apart on the beat' },
   photoTwirl: { label: 'Photo Twirl', hint: 'Twists on the beat and unwinds' },
   mystify: { label: 'Mystify', hint: 'Bouncing color lines that jump on the beat' },
+  neonDj: { label: 'Neon Outline', hint: 'A glowing outline around you that flares on the beat' },
+  ghostTrails: { label: 'Ghost Trails', hint: 'Your movements leave fading copies behind' },
+  shadowDj: { label: 'Shadow', hint: 'You become a black silhouette with a colored edge' },
+  cloneArmy: { label: 'Clone Army', hint: 'Copies of you swing out to the sides on the beat' },
+  auraRise: { label: 'Aura', hint: 'A glow that rises off you like smoke' },
+  spotlight: { label: 'Spotlight', hint: 'The room darkens except around you' },
 }
 
 /** The effects and modulators a preset adds, with ids derived from `prefix`. */
@@ -384,6 +480,21 @@ export function presetItems(id: PresetId, prefix: string): FxChain {
       return { effects: [fx(1, 'twirl', {})], mods: [] }
     case 'mystify':
       return { effects: [fx(1, 'mystify', {})], mods: [] }
+    case 'neonDj':
+      return { effects: [fx(1, 'outline', {})], mods: [] }
+    case 'ghostTrails':
+      return { effects: [fx(1, 'feedback', { amount: 0.88, zoom: 0 })], mods: [] }
+    case 'shadowDj':
+      return {
+        effects: [fx(1, 'silhouette', {}), fx(2, 'outline', { hue: 190, beats: 2 })],
+        mods: [],
+      }
+    case 'cloneArmy':
+      return { effects: [fx(1, 'clones', {})], mods: [] }
+    case 'auraRise':
+      return { effects: [fx(1, 'aura', {})], mods: [] }
+    case 'spotlight':
+      return { effects: [fx(1, 'spotlight', { beats: 1 })], mods: [] }
   }
 }
 
@@ -459,8 +570,21 @@ export function isFxChain(v: unknown): v is FxChain {
   )
 }
 
+/** Chains that sets from before Live Cam don't have (filled in empty by `withAllScopes`). */
+const NEWER_SCOPES: readonly FxScope[] = CAMERA_LAYER_IDS
+
 export function isFxConfig(v: unknown): v is FxConfig {
-  return isObj(v) && FX_SCOPES.every((s) => isFxChain(v[s]))
+  return (
+    isObj(v) &&
+    FX_SCOPES.every((s) => isFxChain(v[s]) || (v[s] === undefined && NEWER_SCOPES.includes(s)))
+  )
+}
+
+/** A config with a chain for every scope (older sets lack the camera layers' chains). */
+export function withAllScopes(config: FxConfig): FxConfig {
+  const out = { ...config }
+  for (const s of FX_SCOPES) out[s] ??= { effects: [], mods: [] }
+  return out
 }
 
 /** A sensible starting min..max when a modulator is pointed at `target`. */

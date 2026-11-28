@@ -15,6 +15,7 @@ import {
   type EffectType,
   type Modulator,
 } from '../../src/shared/fx'
+import { DEFAULT_CAMERA_CONFIG } from '../../src/shared/camera'
 import {
   FIXTURES,
   importPaths,
@@ -35,7 +36,8 @@ test.describe.configure({ mode: 'serial' })
 test.skip(!available, 'performance fixtures not generated (npm run fixtures:perf)')
 
 test.beforeAll(async () => {
-  h = await launchApp()
+  // Chromium's fake camera, for the Live Cam measurement.
+  h = await launchApp(['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
 })
 
 test.afterAll(async () => {
@@ -164,6 +166,44 @@ test('effects on every layer and the master hold 60 fps at 1080p (acceptance)', 
   // 2 effect passes on each of the 4 layers and 3 on the master, every frame.
   await expect.poll(async () => (await readOutput(h.output)).fx.passes).toBe(11)
   const r = await measure('1920x1080, 4 layers + 11 effect passes + preview')
+  expect(r.avgFps).toBeGreaterThanOrEqual(59)
+  expect(r.minFps).toBeGreaterThanOrEqual(57)
+})
+
+test('a 1080p Live Cam with separation and looks on top holds 60 fps (acceptance)', async () => {
+  test.setTimeout(90_000)
+  // Continues from the tests above: four 1080p layers with 11 effect passes.
+  await sendToOutput(h.control, {
+    type: 'setCamera',
+    config: { ...DEFAULT_CAMERA_CONFIG, enabled: true, resolution: '1080p' },
+  })
+  const cam = async () =>
+    (
+      (await readOutput(h.output)) as unknown as {
+        camera: {
+          status: { state: string; width?: number; separation?: { state: string; fps?: number } }
+        }
+      }
+    ).camera
+  await expect
+    .poll(async () => (await cam()).status.separation?.state, { timeout: 30_000 })
+    .toBe('running')
+  expect((await cam()).status.width).toBe(1920)
+  // Looks on both camera layers, on top of the clip layers' effects.
+  const state = (await readOutput(h.output)) as unknown as {
+    fx: { config: ReturnType<typeof emptyFxConfig> }
+  }
+  const config = state.fx.config
+  config.camFg = {
+    effects: [...presetItems('neonDj', 'n').effects, ...presetItems('cloneArmy', 'c').effects],
+    mods: [],
+  }
+  config.camBg = presetItems('spotlight', 's')
+  await sendToOutput(h.control, { type: 'setFx', config })
+  await expect.poll(async () => (await readOutput(h.output)).fx.passes).toBe(14)
+  const r = await measure('1920x1080, 4 layers + 1080p camera (finding you) + 14 effect passes')
+  const sep = (await cam()).status.separation
+  console.log(`Live Cam: finding you ${sep?.fps ?? '?'} times a second`)
   expect(r.avgFps).toBeGreaterThanOrEqual(59)
   expect(r.minFps).toBeGreaterThanOrEqual(57)
 })

@@ -2741,3 +2741,118 @@ button.slider-value:disabled {
 .video-decode {
   margin: 14px 0 10px;
 }
+
+/* ---- Live Cam ---- */
+
+.main-area[hidden] {
+  display: none;
+}
+.view-tabs button {
+  padding: 4px 14px;
+  font-weight: 600;
+}
+.cam-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: #ffb31a;
+}
+.cam-dot.running {
+  background: var(--ok);
+}
+.cam-dot.error {
+  background: var(--bad);
+}
+.livecam {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 900px;
+}
+.livecam-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.livecam-header h2 {
+  margin: 0;
+  flex: 1;
+}
+.livecam-power {
+  font-weight: 700;
+}
+.livecam-power.on {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #10231a;
+}
+.livecam-status {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.livecam-status::before {
+  content: '●';
+  margin-right: 6px;
+}
+.livecam-status.ok::before {
+  color: var(--ok);
+}
+.livecam-status.warn::before {
+  color: #ffb31a;
+}
+.livecam-status.bad {
+  color: var(--bad);
+}
+.livecam-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 16px;
+  align-items: end;
+}
+.livecam-grid > label:not(.check) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.livecam-grid select {
+  min-width: 0;
+}
+.livecam-row {
+  display: flex;
+  gap: 6px;
+}
+.livecam-row select {
+  flex: 1;
+}
+.livecam-layer {
+  border-left: 4px solid var(--layer-color);
+}
+.livecam-layer.muted {
+  opacity: 0.6;
+}
+.livecam .hint {
+  margin: 10px 0 0;
+}
+.livecam-layers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+.livecam-layers .livecam-grid {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+.livecam-header select {
+  max-width: 280px;
+}
+.livecam-header .fx-button {
+  margin-left: 2px;
+}
+.livecam-footnote {
+  margin: 0;
+}
