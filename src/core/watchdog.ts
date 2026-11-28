@@ -20,8 +20,9 @@ export const RECOVER_AFTER_MS = 15000
 
 export const LEVEL_LABELS = [
   'Normal',
-  'Preview monitor reduced',
-  'Preview monitor paused',
+  // Live Cam's segmentation eases off first, with the preview: 15 masks a second, then 10.
+  'Preview monitor and Live Cam tracking reduced',
+  'Preview monitor paused, Live Cam tracking reduced',
   'Picture rendered at 75%',
 ] as const
 

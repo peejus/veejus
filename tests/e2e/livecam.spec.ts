@@ -34,6 +34,13 @@ interface CameraTestState {
   maskSize: { width: number; height: number } | null
   hasMask: boolean
   youDrawn: boolean
+  fade: number
+  retries: number
+  maskRateCap: number
+  buffered: number
+  shownSeq: number
+  maskSeq: number | null
+  frameSeq: number
 }
 
 const FAKE_CAMERA = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
@@ -439,5 +446,139 @@ test.describe('a green screen splits you from the room', () => {
     await expect(control.getByTestId('fx-dot-camBg')).toHaveCount(0)
     await expect(control.getByTestId('fx-dot-camFg')).toHaveCount(0)
     await expect.poll(async () => near(await room(), NAVY, 10)).toBe(true)
+  })
+})
+
+test.describe('staying in sync, recovering, and MIDI', () => {
+  let h: AppHandles
+
+  test.describe.configure({ mode: 'serial' })
+
+  test.beforeAll(async () => {
+    h = await launchApp(FAKE_CAMERA)
+    await turnOn(h.control)
+    await expect(h.control.getByTestId('separation-status')).toHaveAttribute(
+      'data-state',
+      'running',
+      { timeout: 30_000 },
+    )
+  })
+
+  test.afterAll(async () => {
+    await h?.app.close()
+  })
+
+  test('the picture shown is the frame the cut-out was made from', async () => {
+    await expect.poll(async () => (await cam(h.output)).maskSeq).not.toBeNull()
+    let matched = 0
+    for (let i = 0; i < 10; i++) {
+      const s = await cam(h.output)
+      expect(s.buffered).toBeGreaterThan(0)
+      // Never a newer picture than the cut-out (it keeps up with this camera).
+      expect(s.shownSeq).toBeLessThanOrEqual(s.maskSeq!)
+      if (s.shownSeq === s.maskSeq) matched++
+      await h.control.waitForTimeout(100)
+    }
+    expect(matched).toBeGreaterThan(5)
+    // Off: the live picture, no buffer.
+    await h.control.getByLabel('Line up the cut-out with the picture').uncheck()
+    await expect.poll(async () => (await cam(h.output)).buffered).toBe(0)
+    expect((await cam(h.output)).shownSeq).toBe(-1)
+  })
+
+  test('a camera delay holds the picture back by that long', async () => {
+    await h.control.getByLabel('Camera delay').fill('300')
+    await expect.poll(async () => (await cam(h.output)).config.delayMs).toBe(300)
+    await h.control.waitForTimeout(800)
+    const s = await cam(h.output)
+    const fps = s.status.fps ?? 20
+    const lag = s.frameSeq - s.shownSeq
+    // 300 ms at the camera's rate, give or take a frame or two.
+    expect(lag).toBeGreaterThanOrEqual(Math.floor(0.3 * fps - 2))
+    expect(lag).toBeLessThanOrEqual(Math.ceil(0.3 * fps + 2))
+    await h.control.getByLabel('Camera delay').fill('0')
+    await h.control.getByLabel('Line up the cut-out with the picture').check()
+    await expect.poll(async () => (await cam(h.output)).config.delayMs).toBe(0)
+  })
+
+  test('a lost camera holds its last frame, fades out, and comes back by itself', async () => {
+    await h.output.evaluate(() =>
+      (
+        globalThis as unknown as { __veejusOutput: { simulateCameraLoss(): void } }
+      ).__veejusOutput.simulateCameraLoss(),
+    )
+    await expect(h.control.getByTestId('camera-status')).toHaveAttribute('data-state', 'error')
+    await expect(h.control.getByTestId('camera-status')).toContainText('Trying again')
+    // Still on screen for a moment, then gone.
+    expect((await cam(h.output)).layers.camBg.opacity).toBeGreaterThan(0.5)
+    await expect.poll(async () => (await cam(h.output)).fade, { timeout: 3000 }).toBe(0)
+    // Back on its own after a few seconds.
+    await expect(h.control.getByTestId('camera-status')).toHaveAttribute('data-state', 'running', {
+      timeout: 10_000,
+    })
+    await expect.poll(async () => (await cam(h.output)).layers.camBg.opacity).toBe(1)
+    await expect(h.control.getByTestId('separation-status')).toHaveAttribute(
+      'data-state',
+      'running',
+    )
+  })
+
+  test('when frames drop, finding you slows down first', async () => {
+    const setLevel = (level: number | null) =>
+      h.output.evaluate(
+        (l) =>
+          (
+            globalThis as unknown as { __veejusOutput: { setDegradeLevel(l: number | null): void } }
+          ).__veejusOutput.setDegradeLevel(l),
+        level,
+      )
+    expect((await cam(h.output)).maskRateCap).toBe(30)
+    await setLevel(2)
+    expect((await cam(h.output)).maskRateCap).toBe(10)
+    // The reported rate follows within a couple of seconds.
+    await expect
+      .poll(async () => (await cam(h.output)).status.separation?.fps ?? 99, { timeout: 5000 })
+      .toBeLessThanOrEqual(11)
+    expect((await readOutput(h.output)).canvas.width).toBeGreaterThan(0)
+    await setLevel(null)
+    expect((await cam(h.output)).maskRateCap).toBe(30)
+  })
+
+  test('MIDI learn maps the camera switch, the room fader and a look', async () => {
+    const { control } = h
+    const inject = (bytes: number[]) =>
+      control.evaluate(
+        (b) =>
+          (
+            globalThis as unknown as { __veejusMidi: { inject(d: string, b: number[]): void } }
+          ).__veejusMidi.inject('Test Pad', b),
+        bytes,
+      )
+    const learn = () => control.getByRole('banner').getByRole('button', { name: 'MIDI learn' })
+    await learn().click()
+    await control.getByTestId('camera-toggle').click()
+    await inject([0x90, 40, 100])
+    await expect(control.getByTestId('learn-banner')).toContainText('Mapped: ● Camera on')
+    await control.locator('[data-testid=camera-layer-camBg] .smart-slider').first().click()
+    await inject([0xb0, 22, 10])
+    await expect(control.getByTestId('learn-banner')).toContainText('Mapped: The room opacity')
+    await control.getByTestId('look-spotlight').click()
+    await inject([0x90, 41, 100])
+    await expect(control.getByTestId('learn-banner')).toContainText('Mapped: Spotlight')
+    await learn().click()
+
+    // The fader sets the room's opacity; the note toggles the look; the other note the camera.
+    await inject([0xb0, 22, 64])
+    await expect.poll(async () => (await cam(h.output)).config.bg.opacity).toBeCloseTo(64 / 127, 2)
+    await inject([0x90, 41, 100])
+    await expect(control.getByTestId('look-spotlight')).toHaveAttribute('aria-pressed', 'true')
+    await inject([0x90, 41, 100])
+    await expect(control.getByTestId('look-spotlight')).toHaveAttribute('aria-pressed', 'false')
+    await inject([0x90, 40, 100])
+    await expect(control.getByTestId('camera-status')).toHaveAttribute('data-state', 'off')
+    await inject([0x90, 40, 100])
+    await expect(control.getByTestId('camera-status')).toHaveAttribute('data-state', 'running', {
+      timeout: 15_000,
+    })
   })
 })

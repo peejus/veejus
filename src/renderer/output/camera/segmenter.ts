@@ -22,9 +22,13 @@ export class Segmenter {
   private lastSentAt = -Infinity
   private texture: StageTexture | null = null
   private textureGeneration = -1
-  private pending: { data: Uint8Array; width: number; height: number } | null = null
+  private pending: { data: Uint8Array; width: number; height: number; seq: number } | null = null
+  /** The camera frame (CameraSource.frameSeq) the mask in the texture was made from. */
+  maskSeq: number | null = null
   private hasMask = false
   smoothing = 0.4
+  /** At most this many masks a second (the watchdog lowers it when frames drop). */
+  maxPerSecond = MAX_MASKS_PER_S
   // Stats.
   private masksInWindow = 0
   private msInWindow = 0
@@ -75,6 +79,7 @@ export class Segmenter {
     this.inFlight = false
     this.pending = null
     this.hasMask = false
+    this.maskSeq = null
     this.lastMaskSize = null
     this.setStatus(null)
   }
@@ -83,6 +88,7 @@ export class Segmenter {
   reset(): void {
     this.hasMask = false
     this.pending = null
+    this.maskSeq = null
     this.post({ type: 'reset' })
   }
 
@@ -106,7 +112,7 @@ export class Segmenter {
         break
       case 'mask': {
         this.inFlight = false
-        this.pending = { data: msg.data, width: msg.width, height: msg.height }
+        this.pending = { data: msg.data, width: msg.width, height: msg.height, seq: msg.seq }
         this.masksReceived++
         this.lastMaskSize = { width: msg.width, height: msg.height }
         this.masksInWindow++
@@ -126,28 +132,33 @@ export class Segmenter {
   }
 
   /**
-   * Called each output frame with the camera's video: sends a new frame to the model when the
-   * worker is free and the camera has something new. Returns true if it sent the frame.
+   * Called each output frame with the newest camera frame (`seq` numbers it): sends it to the
+   * model when the worker is free and the frame is new. Returns true if it sent the frame.
    */
-  feed(video: HTMLVideoElement, newCameraFrame: boolean, now: number): boolean {
+  feed(
+    source: HTMLVideoElement | ImageBitmap,
+    seq: number,
+    newCameraFrame: boolean,
+    now: number,
+  ): boolean {
     if (!this.worker || this.status?.state !== 'running' || this.inFlight || !newCameraFrame)
       return false
-    if (now - this.lastSentAt < 1000 / MAX_MASKS_PER_S - 2) return false
-    const w = video.videoWidth
-    const h = video.videoHeight
+    if (now - this.lastSentAt < 1000 / this.maxPerSecond - 2) return false
+    const w = source instanceof HTMLVideoElement ? source.videoWidth : source.width
+    const h = source instanceof HTMLVideoElement ? source.videoHeight : source.height
     if (w <= 0 || h <= 0) return false
     this.inFlight = true
     this.lastSentAt = now
     const worker = this.worker
     const height = Math.max(16, Math.round((MASK_WIDTH * h) / w))
-    createImageBitmap(video, {
+    createImageBitmap(source, {
       resizeWidth: MASK_WIDTH,
       resizeHeight: height,
       resizeQuality: 'low',
     })
       .then((frame) => {
         if (worker !== this.worker) return frame.close()
-        this.post({ type: 'frame', frame, ts: now, smoothing: this.smoothing }, [frame])
+        this.post({ type: 'frame', frame, ts: now, seq, smoothing: this.smoothing }, [frame])
       })
       .catch(() => {
         if (worker === this.worker) this.inFlight = false
@@ -170,6 +181,7 @@ export class Segmenter {
       this.pending = null
       this.stage.uploadMask(tex, p.data, p.width, p.height)
       this.hasMask = true
+      this.maskSeq = p.seq
     }
     return this.hasMask ? tex : null
   }

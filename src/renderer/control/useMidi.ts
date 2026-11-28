@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NUDGE_MS, type BeatCommand } from '@shared/beat'
 import type { LayerId } from '@shared/layers'
-import type { FxScope } from '@shared/fx'
+import type { FxScope, PresetId } from '@shared/fx'
+import type { CameraLayerId } from '@shared/camera'
 import { BANK_NAMES, QUANTIZES, type PadRunState, type Quantize } from '@shared/pads'
 import {
   DEFAULT_MIDI_SETTINGS,
@@ -52,6 +53,12 @@ export interface MidiActions {
     param: string,
   ): { value: number; min: number; max: number } | null
   setEffectParam(scope: FxScope, effectId: string, param: string, v: number): void
+  // Live Cam.
+  toggleCamera(): void
+  camOpacity(layer: CameraLayerId): number
+  setCamOpacity(layer: CameraLayerId, v: number): void
+  toggleCamMute(layer: CameraLayerId): void
+  toggleLook(look: PresetId): void
 }
 
 /** Pad LEDs for the current bank. */
@@ -214,6 +221,7 @@ export function useMidi(actions: MidiActions, leds: PadLeds): MidiLink {
           }
           if (t.kind === 'layerOpacity') a.setLayerOpacity(t.layer, apply(a.layerOpacity(t.layer)))
           else if (t.kind === 'masterBrightness') a.setMaster(apply(a.master))
+          else if (t.kind === 'camOpacity') a.setCamOpacity(t.layer, apply(a.camOpacity(t.layer)))
           else if (t.kind === 'effectParam') {
             const p = a.effectParam(t.scope, t.effectId, t.param)
             if (!p) continue
@@ -271,6 +279,15 @@ export function useMidi(actions: MidiActions, leds: PadLeds): MidiLink {
                 break
               case 'blackout':
                 a.setBlackout(!a.blackout)
+                break
+              case 'camToggle':
+                a.toggleCamera()
+                break
+              case 'camMute':
+                a.toggleCamMute(t.layer)
+                break
+              case 'camLook':
+                a.toggleLook(t.look)
                 break
             }
         }

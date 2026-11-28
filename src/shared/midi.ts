@@ -2,7 +2,15 @@
 
 import { BANK_NAMES, PAD_COLS, PAD_ROWS, QUANTIZES, type PadRunState, type Quantize } from './pads'
 import { LAYER_IDS, LAYER_NAMES, type LayerId } from './layers'
-import { FX_SCOPES, SCOPE_NAMES, type FxScope } from './fx'
+import {
+  CAMERA_PRESETS,
+  FX_SCOPES,
+  PRESET_LABELS,
+  SCOPE_NAMES,
+  type FxScope,
+  type PresetId,
+} from './fx'
+import { CAMERA_LAYER_IDS, type CameraLayerId } from './camera'
 
 // ---- Messages -------------------------------------------------------------------
 
@@ -51,10 +59,20 @@ export type MidiTarget =
   | { kind: 'layerOpacity'; layer: LayerId }
   | { kind: 'masterBrightness' }
   | { kind: 'effectParam'; scope: FxScope; effectId: string; param: string }
+  // Live Cam.
+  | { kind: 'camToggle' }
+  | { kind: 'camOpacity'; layer: CameraLayerId }
+  | { kind: 'camMute'; layer: CameraLayerId }
+  | { kind: 'camLook'; look: PresetId }
 
 /** Targets that take a continuous value (faders, knobs) rather than a press. */
 export const isContinuous = (t: MidiTarget) =>
-  t.kind === 'layerOpacity' || t.kind === 'masterBrightness' || t.kind === 'effectParam'
+  t.kind === 'layerOpacity' ||
+  t.kind === 'masterBrightness' ||
+  t.kind === 'effectParam' ||
+  t.kind === 'camOpacity'
+
+const CAM_LAYER_LABELS: Record<CameraLayerId, string> = { camFg: 'Cam: you', camBg: 'Cam: room' }
 
 /** Stable string form, for comparing targets and for data-learn attributes. */
 export const targetKey = (t: MidiTarget) => JSON.stringify(t)
@@ -98,6 +116,14 @@ export function targetLabel(
       const scope = SCOPE_NAMES[t.scope]
       return `${scope}: ${effectName?.(t.effectId) ?? 'effect'} ${t.param}`
     }
+    case 'camToggle':
+      return 'Camera on / off'
+    case 'camOpacity':
+      return `${CAM_LAYER_LABELS[t.layer]} opacity`
+    case 'camMute':
+      return `${CAM_LAYER_LABELS[t.layer]} mute`
+    case 'camLook':
+      return `Look: ${PRESET_LABELS[t.look].label}`
   }
 }
 
@@ -289,6 +315,12 @@ export function isMidiTarget(v: unknown): v is MidiTarget {
         typeof v.param === 'string' &&
         v.param.length <= 40
       )
+    case 'camOpacity':
+    case 'camMute':
+      return CAMERA_LAYER_IDS.includes(v.layer as CameraLayerId)
+    case 'camLook':
+      return !!CAMERA_PRESETS[v.look as PresetId]
+    case 'camToggle':
     case 'bankNext':
     case 'bankPrev':
     case 'quantizeCycle':

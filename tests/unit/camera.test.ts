@@ -28,6 +28,7 @@ import {
   withAllScopes,
 } from '@shared/fx'
 import { effectIsActive } from '@core/modulation/modulation'
+import { isContinuous, isMidiTarget, targetLabel } from '@shared/midi'
 import { DEFAULT_BEAT_SETTINGS } from '@shared/beat'
 import { DEFAULT_MIDI_SETTINGS } from '@shared/midi'
 import { DEFAULT_ANALYSIS_SETTINGS } from '@shared/audio'
@@ -279,5 +280,34 @@ describe('Live Cam effects and looks', () => {
       'silhouette',
       'outline',
     ])
+  })
+})
+
+describe('Live Cam phase D', () => {
+  it('settings from before sync and delay open with their defaults', () => {
+    const phaseB: Record<string, unknown> = { ...DEFAULT_CAMERA_CONFIG, separation: 'key' }
+    delete phaseB.syncMask
+    delete phaseB.delayMs
+    expect(isCameraConfig(phaseB)).toBe(false)
+    const up = readCameraConfig(phaseB)!
+    expect(up).toMatchObject({ separation: 'key', syncMask: true, delayMs: 0 })
+    expect(isCameraConfig({ ...DEFAULT_CAMERA_CONFIG, delayMs: 501 })).toBe(false)
+    expect(isCameraConfig({ ...DEFAULT_CAMERA_CONFIG, delayMs: -1 })).toBe(false)
+    expect(isCameraConfig({ ...DEFAULT_CAMERA_CONFIG, syncMask: 'yes' })).toBe(false)
+  })
+
+  it('camera MIDI targets: switch, faders, mutes and looks', () => {
+    expect(isMidiTarget({ kind: 'camToggle' })).toBe(true)
+    expect(isMidiTarget({ kind: 'camOpacity', layer: 'camFg' })).toBe(true)
+    expect(isMidiTarget({ kind: 'camMute', layer: 'camBg' })).toBe(true)
+    expect(isMidiTarget({ kind: 'camLook', look: 'spotlight' })).toBe(true)
+    expect(isMidiTarget({ kind: 'camOpacity', layer: 'background' })).toBe(false)
+    // Only the Live Cam looks, not every preset.
+    expect(isMidiTarget({ kind: 'camLook', look: 'kickBump' })).toBe(false)
+    expect(isContinuous({ kind: 'camOpacity', layer: 'camBg' })).toBe(true)
+    expect(isContinuous({ kind: 'camToggle' })).toBe(false)
+    expect(targetLabel({ kind: 'camOpacity', layer: 'camBg' })).toBe('Cam: room opacity')
+    expect(targetLabel({ kind: 'camLook', look: 'neonDj' })).toBe('Look: Neon Outline')
+    expect(targetLabel({ kind: 'camToggle' })).toBe('Camera on / off')
   })
 })

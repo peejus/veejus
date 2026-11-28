@@ -66,6 +66,8 @@ const PREVIEW_WIDTH = 320
 /** Preview monitor at watchdog level 1. */
 const PREVIEW_INTERVAL_REDUCED_MS = 1000 / 6
 const PREVIEW_WIDTH_REDUCED = 200
+/** Live Cam masks per second at each watchdog level. */
+const SEGMENT_RATE_BY_LEVEL = [30, 15, 10, 10]
 /** Render scale at watchdog level 3. */
 const DEGRADED_RENDER_SCALE = 0.75
 const MB = 1024 * 1024
@@ -286,22 +288,40 @@ let camFrame: { tex: StageTexture; mask: StageTexture | null } | null = null
 /** Run the segmenter while it's needed, and feed it new camera frames. */
 function updateSegmenter(now: number): void {
   const c = camera.currentConfig
-  const want = c.enabled && c.separation === 'person' && camera.currentStatus.state === 'running'
+  const running = camera.currentStatus.state === 'running'
+  // While a lost camera's last frame fades out, its last mask stays too.
+  const want = c.enabled && c.separation === 'person' && (running || camera.fading)
   if (want && !seg.running) seg.start()
   else if (!want && seg.running) seg.stop()
-  if (!want) return
+  if (!want || !running) return
   seg.smoothing = c.mask.smoothing
-  const frameSeq = camera.frameSeq
-  if (seg.feed(camera.element, frameSeq !== lastFedSeq, now)) lastFedSeq = frameSeq
+  // Buffering: feed the newest copied frame, so each mask names the exact frame it came from.
+  const buffered = camera.newestBuffered
+  const frameSeq = buffered ? buffered.seq : camera.frameSeq
+  const source = buffered ? buffered.bitmap : camera.element
+  if (seg.feed(source, frameSeq, frameSeq !== lastFedSeq, now)) lastFedSeq = frameSeq
+}
+
+/** Whether the camera keeps recent frames: for a delay, or to line the picture up with the cut-out. */
+function cameraBuffers(): boolean {
+  const c = camera.currentConfig
+  return c.enabled && (c.delayMs > 0 || (c.separation === 'person' && c.syncMask))
 }
 
 function prepareCamera(): void {
   camFrame = null
   const c = camera.currentConfig
+  camera.setBuffering(cameraBuffers())
   if (!c.enabled) return
-  const tex = camera.frameTexture(c.bg.fill === 'blur' && !c.bg.muted)
+  // The mask first: with sync on, the picture shown is the frame that mask was made from.
+  const mask = c.separation === 'person' ? seg.maskTexture() : null
+  const pick = {
+    delayMs: c.delayMs,
+    syncSeq: c.separation === 'person' && c.syncMask && mask ? seg.maskSeq : null,
+  }
+  const tex = camera.frameTexture(c.bg.fill === 'blur' && !c.bg.muted, pick)
   if (!tex) return
-  camFrame = { tex, mask: c.separation === 'person' ? seg.maskTexture() : null }
+  camFrame = { tex, mask }
 }
 
 /** A camera layer's opacity this frame (0 = don't draw). It mixes like a clip layer. */
@@ -311,7 +331,7 @@ function camLayerOpacity(id: CameraLayerId, takeover: boolean): number {
   if (!c.enabled || l.muted) return 0
   // Soloing a clip layer means "only that one".
   if (LAYER_IDS.some((x) => layersConfig.layers[x].solo)) return 0
-  let a = clamp01(l.opacity + (resolved?.[id].opacity ?? 0))
+  let a = clamp01(l.opacity + (resolved?.[id].opacity ?? 0)) * camera.fade()
   if (takeover && l.slot !== 'top') {
     if (layersConfig.takeoverMode === 'hide') return 0
     if (layersConfig.takeoverMode === 'dim') a *= 1 - layersConfig.takeoverDim
@@ -831,6 +851,8 @@ let watchdogPinned = false
 function applyDegradeLevel(level: number): void {
   watchdog.level = level
   stage.setRenderScale(level >= 3 ? DEGRADED_RENDER_SCALE : 1)
+  // Finding you eases off before the picture is rendered smaller.
+  seg.maxPerSecond = SEGMENT_RATE_BY_LEVEL[Math.min(level, SEGMENT_RATE_BY_LEVEL.length - 1)]!
   bridge.sendToControl({ type: 'health', health: health() })
 }
 
@@ -1047,6 +1069,13 @@ function frame(now: number): void {
         maskSize: seg.lastMaskSize,
         hasMask: !!camFrame?.mask,
         youDrawn: stage.youDrawn,
+        maskRateCap: seg.maxPerSecond,
+        buffered: camera.bufferedCount,
+        shownSeq: camera.shownSeq,
+        maskSeq: seg.maskSeq,
+        frameSeq: camera.frameSeq,
+        fade: camera.fade(),
+        retries: camera.retries,
       },
       current: cur
         ? {
@@ -1074,6 +1103,8 @@ function frame(now: number): void {
     new Promise<{ px: number[] | null; beat: number }>((resolve) =>
       pixelRequests.push({ fx, fy, resolve: (px, beat) => resolve({ px, beat }) }),
     ),
+  /** Act as if the camera had been unplugged (tests). */
+  simulateCameraLoss: () => camera.simulateLoss(),
   /** Force a degradation level (tests); null hands control back to the watchdog. */
   setDegradeLevel: (level: number | null) => {
     watchdogPinned = level !== null

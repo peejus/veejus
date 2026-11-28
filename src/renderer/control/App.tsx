@@ -27,7 +27,7 @@ import { useSet } from './useSet'
 import { DEFAULT_OUTPUT_OPTIONS, type OutputOptions } from '@shared/output'
 import { isOutputToControl, type OutputHealth } from '@shared/protocol'
 import { LEVEL_LABELS } from '@core/watchdog'
-import { EFFECT_DEFS } from '@shared/fx'
+import { CAMERA_PRESETS, EFFECT_DEFS } from '@shared/fx'
 import { padId } from '@shared/pads'
 import { useOutputLink } from './useOutputLink'
 import { autoClips, useAutoPlay } from './useAutoPlay'
@@ -264,6 +264,18 @@ export function App() {
       return e && spec ? { value: e.params[param]!, min: spec.min, max: spec.max } : null
     },
     setEffectParam: (scope, effectId, param, v) => fx.setEffectParam(scope, effectId, param, v),
+    toggleCamera: () => cam.set({ enabled: !cam.config.enabled }),
+    camOpacity: (l) => (l === 'camFg' ? cam.config.fg : cam.config.bg).opacity,
+    setCamOpacity: (l, v) =>
+      l === 'camFg' ? cam.setFg({ opacity: v }) : cam.setBg({ opacity: v }),
+    toggleCamMute: (l) =>
+      l === 'camFg'
+        ? cam.setFg({ muted: !cam.config.fg.muted })
+        : cam.setBg({ muted: !cam.config.bg.muted }),
+    toggleLook: (look) => {
+      const scope = CAMERA_PRESETS[look]
+      if (scope) fx.togglePreset(scope, look)
+    },
   }
   const padLeds = useMemo<PadLeds>(
     () => ({

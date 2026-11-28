@@ -123,6 +123,9 @@ export function maskEdges(m: MaskSettings): { lo: number; hi: number } {
   return { lo, hi: Math.max(lo + 1e-3, Math.min(1, center + half)) }
 }
 
+/** The camera delay's range, ms. */
+export const MAX_CAMERA_DELAY_MS = 500
+
 /** What fills the room layer. */
 export const ROOM_FILLS = ['camera', 'blur', 'color', 'none'] as const
 export type RoomFill = (typeof ROOM_FILLS)[number]
@@ -171,6 +174,13 @@ export interface CameraConfig {
   mask: MaskSettings
   /** The key for separation 'key' (chroma or luma); what it keys out is the room. */
   key: KeySettings
+  /**
+   * Show the camera frame the cut-out was made from, so they line up exactly (separation
+   * 'person'). Costs about one camera frame of delay.
+   */
+  syncMask: boolean
+  /** Hold the camera picture back this long (ms), to line it up with the music. */
+  delayMs: number
   /** You, the DJ. */
   fg: CameraLayerConfig
   /** The room behind you; with separation off, the whole picture. */
@@ -187,6 +197,8 @@ export const DEFAULT_CAMERA_CONFIG: CameraConfig = {
   separation: 'person',
   mask: DEFAULT_MASK,
   key: { ...DEFAULT_KEY, mode: 'chroma' },
+  syncMask: true,
+  delayMs: 0,
   // You over the overlays (under a takeover), the room just above Background: Overlay A and B
   // clips play between the room and you.
   fg: { opacity: 1, blend: 'normal', muted: false, slot: 'aboveOverlayB' },
@@ -301,6 +313,8 @@ export function isCameraConfig(v: unknown): v is CameraConfig {
     SEPARATIONS.includes(v.separation as Separation) &&
     isMaskSettings(v.mask) &&
     isKeySettings(v.key) &&
+    isBool(v.syncMask) &&
+    inRange(v.delayMs, 0, MAX_CAMERA_DELAY_MS) &&
     isCameraLayerConfig(v.fg) &&
     isRoomLayerConfig(v.bg)
   )
@@ -313,15 +327,21 @@ export function isCameraConfig(v: unknown): v is CameraConfig {
  */
 export function readCameraConfig(v: unknown): CameraConfig | null {
   if (isCameraConfig(v)) return v
-  if (!isObj(v) || !isObj(v.layer) || v.fg !== undefined) return null
-  const { layer, slot, ...rest } = v
-  const upgraded = {
-    ...DEFAULT_CAMERA_CONFIG,
-    ...rest,
-    separation: 'off',
-    bg: { ...DEFAULT_CAMERA_CONFIG.bg, ...layer, slot },
+  if (!isObj(v)) return null
+  if (v.fg === undefined && isObj(v.layer)) {
+    const { layer, slot, ...rest } = v
+    const upgraded = {
+      ...DEFAULT_CAMERA_CONFIG,
+      ...rest,
+      separation: 'off',
+      bg: { ...DEFAULT_CAMERA_CONFIG.bg, ...layer, slot },
+    }
+    return isCameraConfig(upgraded) ? upgraded : null
   }
-  return isCameraConfig(upgraded) ? upgraded : null
+  // Phase B settings (you / room, before sync and delay): the newer settings take defaults.
+  if (!isObj(v.fg) || !isObj(v.bg)) return null
+  const filled = { ...DEFAULT_CAMERA_CONFIG, ...v }
+  return isCameraConfig(filled) ? filled : null
 }
 
 const CAMERA_STATES: readonly CameraState[] = ['off', 'starting', 'running', 'error']

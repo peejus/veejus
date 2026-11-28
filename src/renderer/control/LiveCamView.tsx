@@ -7,6 +7,7 @@ import {
   CAMERA_SLOTS,
   CAMERA_SLOT_LABELS,
   MASK_RANGES,
+  MAX_CAMERA_DELAY_MS,
   ROOM_FILLS,
   ROOM_FILL_LABELS,
   SEPARATIONS,
@@ -25,6 +26,7 @@ import { BLEND_MODES, KEY_BLUE, KEY_GREEN, type BlendMode } from '@shared/layers
 import { CAMERA_PRESETS, PRESET_LABELS, type FxScope, type PresetId } from '@shared/fx'
 import { hexToRgb, rgbToHex } from '@shared/color'
 import { SmartSlider } from './SmartSlider'
+import { targetKey } from '@shared/midi'
 import { chainActive } from './FxPanel'
 import type { CameraLink } from './useCamera'
 import type { FxLink } from './useFx'
@@ -102,6 +104,7 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
             className={`livecam-power${on ? ' on' : ''}`}
             aria-pressed={on}
             data-testid="camera-toggle"
+            data-learn={targetKey({ kind: 'camToggle' })}
             onClick={() => cam.set({ enabled: !on })}
           >
             {on ? '● Camera on' : 'Turn camera on'}
@@ -169,6 +172,19 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
               ))}
             </select>
           </label>
+          <label>
+            Camera delay
+            <SmartSlider
+              aria="Camera delay"
+              min={0}
+              max={MAX_CAMERA_DELAY_MS}
+              step={10}
+              value={config.delayMs}
+              defaultValue={0}
+              format={(v) => `${Math.round(v)} ms`}
+              onChange={(v) => cam.set({ delayMs: Math.round(v) })}
+            />
+          </label>
           <label className="check">
             <input
               type="checkbox"
@@ -181,7 +197,8 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
         </div>
         <p className="hint">
           Any camera your computer sees works: a webcam, a capture card, or a phone or OBS virtual
-          camera. The camera only runs while it’s on here, and opening a set never turns it on.
+          camera. The camera only runs while it’s on here, and opening a set never turns it on. If
+          your moves look early against the music on the output, add a camera delay.
         </p>
       </section>
 
@@ -285,6 +302,7 @@ function Looks({ cam, fx }: { cam: CameraLink; fx: FxLink }) {
               className={`fx-preset${on ? ' on' : ''}`}
               aria-pressed={on}
               data-testid={`look-${id}`}
+              data-learn={targetKey({ kind: 'camLook', look: id })}
               onClick={() => fx.togglePreset(scope, id)}
             >
               <span className="fx-preset-name">{PRESET_LABELS[id].label}</span>
@@ -391,6 +409,15 @@ function SeparationPanel({ cam }: { cam: CameraLink }) {
             {maskSlider('grow', 'Grow / shrink', 0, signedPct)}
             {maskSlider('smoothing', 'Steadiness', 0.4, pct)}
           </div>
+          <label className="check">
+            <input
+              type="checkbox"
+              aria-label="Line up the cut-out with the picture"
+              checked={config.syncMask}
+              onChange={(e) => cam.set({ syncMask: e.target.checked })}
+            />
+            Line up the cut-out with the picture (adds about one frame of delay)
+          </label>
           <p className="hint">
             Veejus finds you in each frame on this computer; nothing is sent anywhere. If your hands
             or hair go missing, lower the threshold or grow the cut-out. If the edge flickers, raise
@@ -472,6 +499,7 @@ function LayerPanel<L extends CameraLayerConfig>(p: LayerPanelProps<L>) {
           aria-label={`Mute ${title.toLowerCase()}`}
           aria-pressed={layer.muted}
           title="Mute"
+          data-learn={targetKey({ kind: 'camMute', layer: id })}
           onClick={() => patch({ muted: !layer.muted })}
         >
           M
@@ -499,6 +527,7 @@ function LayerPanel<L extends CameraLayerConfig>(p: LayerPanelProps<L>) {
             defaultValue={1}
             format={pct}
             onChange={(v) => patch({ opacity: v })}
+            learn={targetKey({ kind: 'camOpacity', layer: id })}
           />
         </label>
         <label>

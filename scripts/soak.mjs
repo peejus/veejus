@@ -4,6 +4,9 @@
 //   npm run build
 //   npm run soak                 60 minutes (the Phase 8 acceptance run)
 //   npm run soak -- --minutes 5  a quick check
+//   npm run soak -- --camera     with the Live Cam on too (Chromium's fake camera, finding
+//                                you, looks on both camera layers, and the camera "unplugged"
+//                                every 3 minutes)
 //
 // Music: the built-in test beat drives the analyzer and beat clock. Every 2-5 s a random pad
 // fires a random clip on a random layer (one-shots, N-beat pads, toggles, drops); every minute
@@ -23,6 +26,7 @@ const arg = (name, def) => {
 const MINUTES = arg('minutes', 60)
 // Diagnostics: --no-preview turns the preview monitor off; --videos N keeps at most N videos.
 const NO_PREVIEW = process.argv.includes('--no-preview')
+const CAMERA = process.argv.includes('--camera')
 const MAX_VIDEOS = arg('videos', Infinity)
 const TAG = process.argv.includes('--tag') ? process.argv[process.argv.indexOf('--tag') + 1] : ''
 const SAMPLE_MS = 30_000
@@ -47,6 +51,7 @@ const app = await electron.launch({
     join(root, 'out', 'main', 'index.js'),
     '--enable-precise-memory-info',
     '--js-flags=--expose-gc',
+    ...(CAMERA ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : []),
   ],
   env: { ...process.env, VEEJUS_USER_DATA: mkdtempSync(join(tmpdir(), 'veejus-soak-')) },
 })
@@ -206,6 +211,14 @@ const FX_SETS = [
     },
     overlayB: { effects: [fx('p', 'pixelate', { amount: 8 })], mods: [] },
     takeover: { effects: [fx('s', 'shake', { amount: 0.01, speed: 4 })], mods: [] },
+    camFg: {
+      effects: [
+        fx('o', 'outline', { amount: 1, width: 0.025, hue: 300, beats: 1 }),
+        fx('a', 'aura', { amount: 0.9, rise: 0.006, hue: 190, glow: 1 }),
+      ],
+      mods: [],
+    },
+    camBg: { effects: [fx('sp', 'spotlight', { amount: 0.85, radius: 0.5, beats: 1 })], mods: [] },
     master: {
       effects: [
         fx('z', 'zoomBump', { amount: 0 }),
@@ -227,6 +240,44 @@ const FX_SETS = [
   },
 ]
 
+if (CAMERA) {
+  // The defaults: finding you, the room above Background and you above Overlay B.
+  const cam = {
+    enabled: true,
+    deviceId: null,
+    deviceLabel: null,
+    resolution: '720p',
+    mirror: true,
+    fit: 'cover',
+    separation: 'person',
+    mask: { threshold: 0.5, feather: 0.2, grow: 0, smoothing: 0.4 },
+    key: {
+      mode: 'chroma',
+      color: [0, 1, 0],
+      similarity: 0.3,
+      smoothness: 0.1,
+      spill: 0.5,
+      threshold: 0.15,
+      softness: 0.1,
+      invert: false,
+    },
+    syncMask: true,
+    delayMs: 0,
+    fg: { opacity: 1, blend: 'normal', muted: false, slot: 'aboveOverlayB' },
+    bg: {
+      opacity: 1,
+      blend: 'normal',
+      muted: false,
+      slot: 'aboveBackground',
+      fill: 'camera',
+      color: [0, 0, 0],
+      blur: 0.5,
+    },
+  }
+  await send({ type: 'setCamera', config: cam })
+  log('Live Cam on')
+}
+
 const samples = []
 const fpsSamples = []
 let triggers = 0
@@ -238,6 +289,8 @@ let nextFx = start + 60_000
 let nextSample = start
 let nextFps = start
 let fxIndex = 0
+let nextCameraLoss = start + 3 * 60_000
+let cameraLosses = 0
 
 const sampleMemory = async () => {
   // Per process; the two windows by name (Control / Output).
@@ -306,6 +359,11 @@ try {
       await send({ type: 'setFx', config: FX_SETS[fxIndex] })
       nextFx = now + 60_000
     }
+    if (CAMERA && now >= nextCameraLoss) {
+      await output.evaluate(() => globalThis.__veejusOutput.simulateCameraLoss())
+      cameraLosses++
+      nextCameraLoss = now + 3 * 60_000
+    }
     if (now >= nextFps) {
       const st = await outState()
       fpsSamples.push({
@@ -342,8 +400,17 @@ const memSlope = slope(settled.map((s) => [s.tMin / 60, s.totalMB])) // MB per h
 const heapSlope = slope(settled.map((s) => [s.tMin / 60, s.heapMB.output]))
 const fpsAll = fpsSamples.map((s) => s.fps)
 const below58 = fpsAll.filter((f) => f < 58).length
+const camEnd = CAMERA ? (await outState()).camera : null
 const report = {
   minutes: MINUTES,
+  camera: camEnd
+    ? {
+        state: camEnd.status.state,
+        separation: camEnd.status.separation?.state ?? null,
+        masks: camEnd.masks,
+        losses: cameraLosses,
+      }
+    : null,
   ranMinutes: +((Date.now() - start) / 60000).toFixed(1),
   crashed,
   triggers,
@@ -369,7 +436,11 @@ const report = {
 }
 const base = join(outDir, `soak-${stamp}`)
 writeFileSync(`${base}.json`, JSON.stringify(report, null, 2))
-const pass = !crashed && report.fps.average >= 58 && Math.abs(report.memory.trendMBPerHour) < 50
+const pass =
+  !crashed &&
+  report.fps.average >= 58 &&
+  Math.abs(report.memory.trendMBPerHour) < 50 &&
+  (!report.camera || report.camera.state === 'running')
 writeFileSync(
   `${base}.md`,
   `# Soak test ${stamp}\n\n` +
@@ -378,6 +449,9 @@ writeFileSync(
     `- Frame rate: average **${report.fps.average} fps**, lowest 1 s sample ${report.fps.min1s} fps, ${below58} of ${fpsAll.length} samples below 58\n` +
     `- Memory (all processes): ${report.memory.startMB} MB at start, ${report.memory.afterWarmupMB} MB after ${report.memory.warmupMinutes} min warm-up, ${report.memory.endMB} MB at the end (peak ${report.memory.peakMB} MB)\n` +
     `- Trend after warm-up: **${report.memory.trendMBPerHour} MB/hour** (output JS heap ${report.memory.outputHeapTrendMBPerHour} MB/hour)\n` +
+    (report.camera
+      ? `- Live Cam: ${report.camera.state} at the end (finding you: ${report.camera.separation}), ${report.camera.masks} masks, unplugged ${report.camera.losses} times\n`
+      : '') +
     `- Result: **${pass ? 'PASS' : 'CHECK'}** (no crash, ≥ 58 fps average, |trend| < 50 MB/hour)\n`,
 )
 log(`report: ${base}.md`)

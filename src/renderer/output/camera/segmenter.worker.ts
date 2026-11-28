@@ -45,7 +45,7 @@ async function init(base: string): Promise<void> {
   post({ type: 'error', error: describe(firstError) })
 }
 
-function segment(frame: ImageBitmap, ts: number, smoothing: number): void {
+function segment(frame: ImageBitmap, ts: number, seq: number, smoothing: number): void {
   if (!segmenter) {
     frame.close()
     return
@@ -71,7 +71,7 @@ function segment(frame: ImageBitmap, ts: number, smoothing: number): void {
         prev[i] = v
         out[i] = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255)
       }
-      post({ type: 'mask', width, height, data: out, ms: performance.now() - start, ts }, [
+      post({ type: 'mask', width, height, data: out, ms: performance.now() - start, seq }, [
         out.buffer,
       ])
     })
@@ -85,7 +85,7 @@ function segment(frame: ImageBitmap, ts: number, smoothing: number): void {
 scope.onmessage = (e: MessageEvent<SegmenterIn>) => {
   const msg = e.data
   if (msg.type === 'init') void init(msg.base)
-  else if (msg.type === 'frame') segment(msg.frame, msg.ts, msg.smoothing)
+  else if (msg.type === 'frame') segment(msg.frame, msg.ts, msg.seq, msg.smoothing)
   else if (msg.type === 'reset') prev = null
 }
 

@@ -2033,3 +2033,40 @@ Asked for: Phase C of the Live Cam plan: mask-aware effects and quick looks.
 - Tried only with the fake cameras, not a real person: the look of each effect on real footage (and how well it follows a moving outline) needs your check.
 - Effects use where you were at the start of the frame: an effect that moves you (shake, zoom on your layer) doesn't move the outline with it.
 - Edge particles from the plan aren't built (see `docs/LIVE_CAMERA_PLAN.md`); Aura is the nearest effect.
+
+## Live Cam, Phase D: hardening (2026-11-28)
+
+Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradation, recovering from a lost camera, lining up the camera with the cut-out and the music, and performance and soak runs.
+
+### What was built
+
+- **Line up the cut-out with the picture** (on by default, in **You and the room**): the output shows the exact camera frame the model found you in, so the cut-out and its effects never trail your moves. It costs about one camera frame of delay. If finding you falls more than 3 frames behind (frames dropping), the picture stops waiting for it.
+- **Camera delay** (0–500 ms, in **Camera**): holds the camera picture back, to line your moves up with the music on the output or the stream.
+- **Losing the camera:** unplugged, or running with no picture for 2 seconds (a capture card with no signal), the last frame stays for half a second and fades out over a second. The status says _… Trying again…_ and Veejus retries every 3 seconds while the camera is switched on (also for a busy or missing camera, but not after camera access was refused). Plugging a camera in retries straight away.
+- **Graceful degradation:** when the output drops frames, the watchdog lowers how often you're found (15, then 10 times a second) before it renders the picture smaller. The quality pill and Diagnostics say so.
+- **MIDI learn:** the camera switch, You and The room opacity (faders) and mute, and the six Looks buttons can be mapped. Effect knobs on the camera layers already could.
+- **Performance and soak:** `perf.spec.ts` adds a 1080p Live Cam (finding you, three look passes) on top of its four 1080p layers and 11 effect passes. `npm run soak -- --camera` runs the soak test with the Live Cam on, effects on both camera layers, and the camera "unplugged" every 3 minutes.
+
+### Files
+
+- `src/renderer/output/camera/cameraSource.ts` (frame buffer, loss, fade, retry, stall detection), `segmenter.ts` / `segmenter.worker.ts` / `segmenterMessages.ts` (frame numbers, rate cap), `src/renderer/output/main.ts`, `src/core/watchdog.ts` (labels), `src/shared/camera.ts` (`syncMask`, `delayMs`, upgrading Phase B settings), `src/shared/midi.ts`, `src/renderer/control/useMidi.ts`, `App.tsx`, `LiveCamView.tsx`, `tests/e2e/perf.spec.ts`, `scripts/soak.mjs`.
+
+### Tests
+
+- Unit (`tests/unit/camera.test.ts`, now 20 tests): Phase B settings open with sync and delay defaults, delay limits, damaged settings rejected, and the camera MIDI targets (guards, continuous or press, labels).
+- End-to-end (`tests/e2e/livecam.spec.ts`, now 27 tests): the shown frame is never newer than the cut-out's and usually the same; switching sync off empties the buffer; a 300 ms delay holds the picture back 300 ms of frames; a lost camera holds, fades to nothing and comes back on its own with finding you running; watchdog level 2 caps finding you at 10 a second; MIDI learn maps the camera switch, the room fader and the Spotlight look, which then work from the controller.
+- Performance (`tests/e2e/perf.spec.ts`, with `npm run fixtures:perf`): 1920×1080, four layers + a 1080p camera finding you + 14 effect passes: **60.0 fps average, 59.9 fps lowest**, no dropped-frame samples.
+- Soak (`npm run soak -- --minutes 15 --camera`): 15 minutes with the Live Cam on (finding you, effects on both camera layers) and the camera unplugged 4 times: no crash, 59.89 fps average, one 2-second sample at 43 fps (at start-up, while the model loaded), 17,647 masks, the camera back running each time; memory levelled at about 1.6 GB (about 150 MB more than the soaks without the camera) and ended below its peak. The script marks it CHECK because its memory-trend rule (under 50 MB/hour either way) is meant for 60-minute runs; over this short window memory fell.
+
+### Manual test script
+
+1. Live Cam, camera on, finding you. Wave a hand fast with **Neon Outline** on: the glow stays on the hand. Untick **Line up the cut-out with the picture**: the glow trails slightly behind.
+2. Play music through the audio input and watch the output: if your moves look early against the beat, raise **Camera delay** until they match.
+3. Unplug the USB camera: the picture holds, fades out, and the status says it's trying again. Plug it back in: it comes back by itself.
+4. MIDI learn: click **Turn camera on**, a Looks button and the room's opacity slider, pressing a pad or moving a fader after each. Leave learn: the controller now switches the camera, the look and the room's fade.
+
+### Known limits
+
+- The soak ran 15 minutes, not 60, and with the fake camera; a long run with a real camera is worth doing before a show.
+- With sync on, the camera picture runs about one frame (33–50 ms) behind live; switch sync off for the lowest latency.
+- Buffering keeps copies of recent frames: at 1080p, a 500 ms delay holds about 30 frames (about 250 MB of GPU memory at 60 fps). Keep the delay as short as works.
