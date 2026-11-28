@@ -74,6 +74,7 @@ export const PHOTO_FX_TYPES = [
   'slice',
   'twirl',
   'mystify',
+  'matrix',
 ] as const
 export type PhotoFxType = (typeof PHOTO_FX_TYPES)[number]
 /** 'mix' gives each photo the next effect in turn. */
@@ -89,6 +90,7 @@ export const PHOTO_FX_LABELS: Record<PhotoFx, string> = {
   slice: 'Slice',
   twirl: 'Twirl',
   mystify: 'Mystify lines',
+  matrix: 'Matrix rain',
   mix: 'Mix (a different one each clip)',
 }
 

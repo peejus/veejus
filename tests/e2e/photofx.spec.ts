@@ -337,6 +337,89 @@ test('Mystify draws bouncing lines over the picture, moving with the beat', asyn
   await sendToOutput(h.control, { type: 'setFx', config: emptyFxConfig() })
 })
 
+// Mirrors hashU / hash01 and the drop layout in effectShader.ts (integer math, so exact).
+const hashU = (v: number) => {
+  let x = v >>> 0
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d) >>> 0
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0
+  return (x ^ (x >>> 16)) >>> 0
+}
+const hash01 = (v: number) => (hashU(v) >>> 8) / 16777216
+
+test('Matrix rain drops characters down the screen, stepping with the beat', async () => {
+  await sendToOutput(h.control, { type: 'stopAll' })
+  await sendToOutput(h.control, { type: 'setBackground', color: [0, 0, 0] })
+  const columns = 40
+  const speed = 3
+  const punch = 0.5
+  const config = emptyFxConfig()
+  config.master.effects.push({
+    id: 'r1',
+    type: 'matrix',
+    enabled: true,
+    params: { ...defaultParams('matrix'), amount: 1, columns, speed, punch },
+  })
+  await sendToOutput(h.control, { type: 'setFx', config })
+  const { width: W, height: H } = (await readOutput(h.output)).canvas
+  const cell = W / columns
+  const rows = Math.ceil(H / cell)
+  const drops = (col: number, beat: number) => {
+    const fb = frac(beat)
+    const t = Math.floor(beat) + fb + (1 - (1 - fb) ** 3 - fb) * punch
+    return [0, 1].map((k) => {
+      const s = (col * 2 + k) * 5
+      const sp = 0.5 + hash01(s + 1)
+      const tail = 6 + Math.floor(hash01(s + 2) * 14)
+      const span = rows + tail + Math.floor(hash01(s + 3) * rows)
+      const pos = (((hash01(s + 4) * span + t * speed * sp) % span) + span) % span
+      return { head: Math.floor(pos), edge: frac(pos), tail }
+    })
+  }
+  let lit = 0
+  let dark = 0
+  let inTrail = 0
+  const wrong: string[] = []
+  let beat = (await sample(0.5, 0.5)).beat
+  for (let i = 0; i < 90; i++) {
+    // Aim inside a trail where it will be next frame (even i), or anywhere (odd i).
+    const col = (i * 7) % columns
+    const d = drops(col, beat + 1 / 30)[i % 2]!
+    const row = i % 2 === 0 ? d.head - (i % d.tail) : (i * 13) % rows
+    if (row < 0 || row >= rows) continue
+    // A dot in the middle of the cell's character grid (dot 2, 3 of 5 x 7).
+    const x = col * cell + cell * ((1 + 2 + 0.5) / 7)
+    const yTop = row * cell + cell * ((1 + 3 + 0.5) / 9)
+    if (yTop >= H) continue
+    const c = Math.floor(x)
+    const glRow = H - 1 - Math.floor(yTop)
+    const r = await sample((c + 0.25) / (W - 1), (H - 1 - glRow + 0.25) / (H - 1))
+    beat = r.beat
+    const now = drops(col, r.beat)
+    // Skip the moment a drop steps on a row (the GPU's float rounding could go either way).
+    if (now.some((n) => n.edge < 0.03 || n.edge > 0.97)) continue
+    const topRow = Math.floor(H - (glRow + 0.5))
+    const cellRow = Math.floor((topRow + 0.5) / cell)
+    const covered = now.some((n) => n.head - cellRow >= 0 && n.head - cellRow < n.tail)
+    const [red, green, blue] = r.px as [number, number, number]
+    const bright = Math.max(red, green, blue)
+    const at = `beat ${r.beat.toFixed(3)} col ${col} row ${cellRow}`
+    if (covered) {
+      inTrail++
+      if (bright > 30) {
+        lit++
+        if (green < red || green < blue) wrong.push(`${at}: not green, got ${r.px.join(',')}`)
+      }
+    } else if (bright < 8) dark++
+    else wrong.push(`${at}: wanted dark, got ${r.px.join(',')}`)
+  }
+  expect(wrong).toEqual([])
+  // Each dot is on in about half the characters.
+  expect(inTrail).toBeGreaterThan(20)
+  expect(lit).toBeGreaterThan(5)
+  expect(dark).toBeGreaterThan(5)
+  await sendToOutput(h.control, { type: 'setFx', config: emptyFxConfig() })
+})
+
 test('the effects are offered as one-click presets', async () => {
   await sendToOutput(h.control, { type: 'setFx', config: emptyFxConfig() })
   await h.control.getByRole('button', { name: 'Background effects' }).click()
@@ -350,6 +433,7 @@ test('the effects are offered as one-click presets', async () => {
     'Photo Slice',
     'Photo Twirl',
     'Mystify',
+    'Matrix Rain',
   ])
     await expect(panel.getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible()
   await panel.getByRole('button', { name: /^Photo Bounce/ }).click()

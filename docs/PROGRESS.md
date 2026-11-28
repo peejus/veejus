@@ -2070,3 +2070,29 @@ Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradati
 - The soak ran 15 minutes, not 60, and with the fake camera; a long run with a real camera is worth doing before a show.
 - With sync on, the camera picture runs about one frame (33–50 ms) behind live; switch sync off for the lowest latency.
 - Buffering keeps copies of recent frames: at 1080p, a 500 ms delay holds about 30 frames (about 250 MB of GPU memory at 60 fps). Keep the delay as short as works.
+
+## Matrix rain (completed 2026-11-28, awaiting approval)
+
+Asked for: an additional visual effect with "Matrix"-style falling characters across the screen.
+
+### What was built
+
+- **Matrix rain** (FX → + Add effect, or the **Matrix Rain** preset):
+  - Columns of green 5×7 dot-matrix characters fall down the screen. Each column has two drops, each with its own speed, trail length (6–19 rows) and gap. The leading character is near-white and the trail fades to dark green. It is screened over the picture.
+  - **In sync with the beat:** the drops fall by beats (Speed is rows per beat), so they follow the tempo. **Beat punch** makes most of each beat's fall happen right after the beat (0 falls evenly). The rain flashes brighter on every beat. Each character changes once a beat at its own moment; the leading ones flicker four times a beat.
+  - Settings: Brightness, Columns (8–160), Speed, Beat punch. On **Master** it draws over everything, even an empty screen.
+  - Like Mystify, it's computed directly from the beat position with no state between frames. It uses an integer hash so it looks the same on every GPU (and the test can predict it exactly).
+- **Auto-play:** **Matrix rain** joins the **Beat effect** choices, and **Mix** now cycles through all nine.
+
+### Tests
+
+- End-to-end (`tests/e2e/photofx.spec.ts`, now 11 tests): on an empty black screen, the test mirrors the shader's hash and drop layout. Every sampled pixel outside a predicted trail must be dark, and lit pixels inside trails must be green. Samples taken just as a drop steps onto a row are skipped. The preset test covers **Matrix Rain**.
+- Unit tests: 273 pass. Typecheck, lint and formatting are clean.
+
+### Manual test script
+
+1. Press **FX** on **Master** and click **Matrix Rain**. Green characters rain down, stepping on each beat.
+2. Change the tempo: the rain speeds up and slows down with it. Try **Beat punch** 0 and 1, and **Columns** 20 and 120.
+3. Put it on a photo's layer instead: the rain draws over that photo only.
+4. In **Auto-play ▾**, pick **Matrix rain** as the beat effect.
+

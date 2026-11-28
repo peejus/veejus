@@ -53,6 +53,7 @@ const EFFECT_CARDS: Record<EffectType, { icon: string; hint: string }> = {
   slice: { icon: '☰', hint: 'Strips slide left and right on the beat' },
   twirl: { icon: '꩜', hint: 'Twist the middle on the beat, then unwind' },
   mystify: { icon: '⟡', hint: 'Bouncing color lines over the picture' },
+  matrix: { icon: '⋮', hint: 'Falling green characters over the picture' },
   outline: { icon: '◯', hint: 'A neon glow around you (needs the Live Cam finding you)' },
   silhouette: { icon: '●', hint: 'Fill you with a color or black (needs the Live Cam)' },
   clones: { icon: '⫴', hint: 'Copies to the sides that swing on the beat (best on Cam: you)' },

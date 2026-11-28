@@ -30,6 +30,7 @@ export const EFFECT_INDEX: Record<EffectType, number> = {
   clones: 20,
   aura: 21,
   spotlight: 22,
+  matrix: 23,
 }
 
 /** uBeat wraps here; every beat count the effects offer divides it. */
@@ -54,6 +55,15 @@ out vec4 outColor;
 const float PI = 3.14159265;
 
 float hash(float n) { return fract(sin(n * 12.9898 + 78.233) * 43758.5453); }
+
+// An integer hash (exact on every GPU, and in the test suite's copy): 0..1 in steps of 2^-24.
+uint hashU(uint x) {
+  x ^= x >> 16; x *= 0x7feb352du;
+  x ^= x >> 15; x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+float hash01(uint x) { return float(hashU(x) >> 8) / 16777216.0; }
 
 vec4 sampleInside(vec2 uv) {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec4(0.0);
@@ -279,6 +289,50 @@ void main() {
     add = min(add * amt, vec3(1.0));
     // Screen the lines over the picture (premultiplied).
     outColor = vec4(c.rgb + add - c.rgb * add, max(c.a, cover * amt));
+  } else if (uType == 23) {               // Matrix rain: falling columns of characters
+    float cols = max(4.0, floor(uP.y + 0.5));
+    float cell = uRes.x / cols;                              // square cells, px
+    vec2 px = vec2(uv.x * uRes.x, (1.0 - uv.y) * uRes.y);    // from the top-left
+    float ci = floor(px.x / cell);
+    float row = floor(px.y / cell);
+    float rows = ceil(uRes.y / cell);
+    float fb = fract(uBeat);
+    // Beat punch: most of each beat's fall happens right after the beat.
+    float t = floor(uBeat) + mix(fb, 1.0 - pow(1.0 - fb, 3.0), uP.w);
+    float lit = 0.0;
+    bool head = false;
+    for (int k = 0; k < 2; k++) {
+      uint s = (uint(ci) * 2u + uint(k)) * 5u;
+      float sp = 0.5 + hash01(s + 1u);                       // each drop its own speed
+      float tail = 6.0 + floor(hash01(s + 2u) * 14.0);       // rows of fading trail
+      float span = rows + tail + floor(hash01(s + 3u) * rows); // and its own gap before the next
+      float hr = floor(mod(hash01(s + 4u) * span + t * uP.z * sp, span));
+      float d = hr - row;
+      if (d >= 0.0 && d < tail) {
+        lit = max(lit, pow(1.0 - d / tail, 1.5));
+        if (d < 0.5) head = true;
+      }
+    }
+    if (lit > 0.0) {
+      // A 5 x 7 dot character inside a one-dot margin.
+      vec2 g = floor(fract(px / cell) * vec2(7.0, 9.0)) - 1.0;
+      if (g.x < 0.0 || g.x > 4.0 || g.y < 0.0 || g.y > 6.0) {
+        lit = 0.0;
+      } else {
+        uint cs = uint(ci) * 7919u + uint(row) * 104729u;
+        // Each character changes once a beat at its own moment; the leading one flickers faster.
+        float change = head ? floor(uBeat * 4.0) : floor(uBeat + hash01(cs));
+        uint glyph = hashU(cs ^ (uint(change) * 2654435761u));
+        if (hash01(glyph + uint(g.y * 5.0 + g.x)) >= 0.5) lit = 0.0;
+      }
+    }
+    if (lit <= 0.0) head = false;
+    float flash = 1.0 + 0.4 * pow(1.0 - fb, 4.0);
+    vec3 tint = head ? vec3(0.8, 1.0, 0.85) : vec3(0.1, 1.0, 0.35) * lit;
+    vec3 add = min(tint * flash * amt, vec3(1.0));
+    float cover = (head ? 1.0 : lit) * amt;
+    // Screened over the picture (premultiplied), like Mystify.
+    outColor = vec4(c.rgb + add - c.rgb * add, max(c.a, cover));
   } else if (uType == 18) {               // neon outline: a glow just outside you
     float w = uP.y * uRes.y;
     float inside = you(uv, 0.0);

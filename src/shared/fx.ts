@@ -24,6 +24,7 @@ export const EFFECT_TYPES = [
   'slice',
   'twirl',
   'mystify',
+  'matrix',
   // Live Cam: these follow where you are in the picture (the camera's cut-out of you), on any
   // layer. Without the camera finding you they do nothing.
   'outline',
@@ -201,6 +202,17 @@ export const EFFECT_DEFS: Record<EffectType, { label: string; params: ParamSpec[
       p('punch', 'Beat punch', 0, 1, 0.01, 0.6),
     ],
   },
+  // Falling columns of green characters ("digital rain"), drawn over the picture.
+  matrix: {
+    label: 'Matrix rain',
+    params: [
+      p('amount', 'Brightness', 0, 1, 0.01, 1),
+      p('columns', 'Columns', 8, 160, 1, 64),
+      p('speed', 'Speed (rows per beat)', 0.25, 16, 0.25, 4),
+      // 0 falls evenly; 1 drops most of each beat's distance right on the beat.
+      p('punch', 'Beat punch', 0, 1, 0.01, 0.5),
+    ],
+  },
   outline: {
     label: 'Neon outline (Live Cam)',
     params: [
@@ -375,6 +387,7 @@ export const PRESET_IDS = [
   'photoSlice',
   'photoTwirl',
   'mystify',
+  'matrixRain',
   // Live Cam looks.
   'neonDj',
   'ghostTrails',
@@ -408,6 +421,7 @@ export const PRESET_LABELS: Record<PresetId, { label: string; hint: string }> = 
   photoSlice: { label: 'Photo Slice', hint: 'Strips slide apart on the beat' },
   photoTwirl: { label: 'Photo Twirl', hint: 'Twists on the beat and unwinds' },
   mystify: { label: 'Mystify', hint: 'Bouncing color lines that jump on the beat' },
+  matrixRain: { label: 'Matrix Rain', hint: 'Green characters rain down, stepping on the beat' },
   neonDj: { label: 'Neon Outline', hint: 'A glowing outline around you that flares on the beat' },
   ghostTrails: { label: 'Ghost Trails', hint: 'Your movements leave fading copies behind' },
   shadowDj: { label: 'Shadow', hint: 'You become a black silhouette with a colored edge' },
@@ -480,6 +494,8 @@ export function presetItems(id: PresetId, prefix: string): FxChain {
       return { effects: [fx(1, 'twirl', {})], mods: [] }
     case 'mystify':
       return { effects: [fx(1, 'mystify', {})], mods: [] }
+    case 'matrixRain':
+      return { effects: [fx(1, 'matrix', {})], mods: [] }
     case 'neonDj':
       return { effects: [fx(1, 'outline', {})], mods: [] }
     case 'ghostTrails':
