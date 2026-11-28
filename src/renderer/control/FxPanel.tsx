@@ -9,6 +9,7 @@ import {
   LFO_PERIODS,
   LFO_SHAPES,
   PRESET_IDS,
+  CAMERA_PRESETS,
   PRESET_LABELS,
   SCOPE_NAMES,
   targetSpec,
@@ -52,6 +53,11 @@ const EFFECT_CARDS: Record<EffectType, { icon: string; hint: string }> = {
   slice: { icon: '☰', hint: 'Strips slide left and right on the beat' },
   twirl: { icon: '꩜', hint: 'Twist the middle on the beat, then unwind' },
   mystify: { icon: '⟡', hint: 'Bouncing color lines over the picture' },
+  outline: { icon: '◯', hint: 'A neon glow around you (needs the Live Cam finding you)' },
+  silhouette: { icon: '●', hint: 'Fill you with a color or black (needs the Live Cam)' },
+  clones: { icon: '⫴', hint: 'Copies to the sides that swing on the beat (best on Cam: you)' },
+  aura: { icon: '♨', hint: 'Glow and trails rising off you (needs the Live Cam)' },
+  spotlight: { icon: '◐', hint: 'Darken everything except around you (needs the Live Cam)' },
 }
 
 /** "Strobe / flash 2" style names, numbered when a chain has several of one type. */
@@ -164,7 +170,11 @@ export function FxPanel({ fx, scope }: { fx: FxLink; scope: FxScope }) {
       <h2>Effects · {SCOPE_NAMES[scope]}</h2>
 
       <div className="fx-presets">
-        {PRESET_IDS.map((id) => {
+        {PRESET_IDS.filter(
+          // Live Cam looks show on the camera layers and the master, where they make sense.
+          (id) =>
+            !CAMERA_PRESETS[id] || scope === 'camFg' || scope === 'camBg' || scope === 'master',
+        ).map((id) => {
           const on = fx.presetActive(scope, id)
           return (
             <button

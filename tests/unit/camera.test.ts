@@ -16,7 +16,18 @@ import { isControlToOutput, isOutputToControl } from '@shared/protocol'
 import { SET_FORMAT, SET_VERSION, checkSet, setFingerprint, type VeejusSet } from '@shared/set'
 import { DEFAULT_PAD_CONFIG, DEFAULT_TRIGGER_SETTINGS } from '@shared/pads'
 import { DEFAULT_LAYERS_CONFIG, DEFAULT_MASTER, LAYER_IDS } from '@shared/layers'
-import { FX_SCOPES, emptyFxConfig, isFxConfig, withAllScopes } from '@shared/fx'
+import {
+  CAMERA_EFFECTS,
+  CAMERA_PRESETS,
+  EFFECT_DEFS,
+  FX_SCOPES,
+  PRESET_IDS,
+  emptyFxConfig,
+  isFxConfig,
+  presetItems,
+  withAllScopes,
+} from '@shared/fx'
+import { effectIsActive } from '@core/modulation/modulation'
 import { DEFAULT_BEAT_SETTINGS } from '@shared/beat'
 import { DEFAULT_MIDI_SETTINGS } from '@shared/midi'
 import { DEFAULT_ANALYSIS_SETTINGS } from '@shared/audio'
@@ -220,5 +231,53 @@ describe('camera settings in sets', () => {
     const noBackground: Record<string, unknown> = { ...full }
     delete noBackground.background
     expect(isFxConfig(noBackground)).toBe(false)
+  })
+})
+
+describe('Live Cam effects and looks', () => {
+  it('each camera effect has at most four parameters (one shader vec4) and sane defaults', () => {
+    for (const t of CAMERA_EFFECTS) {
+      const params = EFFECT_DEFS[t].params
+      expect(params.length).toBeLessThanOrEqual(4)
+      expect(params[0]!.name).toBe('amount')
+      for (const p of params) {
+        expect(p.default).toBeGreaterThanOrEqual(p.min)
+        expect(p.default).toBeLessThanOrEqual(p.max)
+      }
+      expect(EFFECT_DEFS[t].label).toContain('Live Cam')
+    }
+  })
+
+  it('camera effects are skipped at zero amount, except the aura, which keeps its history', () => {
+    for (const t of CAMERA_EFFECTS) {
+      const fx = { id: 'x', type: t, params: { amount: 0 } }
+      expect(effectIsActive(fx)).toBe(t === 'aura')
+    }
+  })
+
+  it('each look targets a camera layer and adds effects that are valid there', () => {
+    const looks = Object.entries(CAMERA_PRESETS)
+    expect(looks.map(([id]) => id)).toEqual([
+      'neonDj',
+      'ghostTrails',
+      'shadowDj',
+      'cloneArmy',
+      'auraRise',
+      'spotlight',
+    ])
+    for (const [id, scope] of looks) {
+      expect(PRESET_IDS).toContain(id)
+      expect(['camFg', 'camBg']).toContain(scope)
+      const items = presetItems(id as (typeof PRESET_IDS)[number], 'p')
+      expect(items.effects.length).toBeGreaterThan(0)
+      const config = emptyFxConfig()
+      config[scope!] = items
+      expect(isFxConfig(config)).toBe(true)
+    }
+    expect(CAMERA_PRESETS.spotlight).toBe('camBg')
+    expect(presetItems('shadowDj', 'p').effects.map((e) => e.type)).toEqual([
+      'silhouette',
+      'outline',
+    ])
   })
 })

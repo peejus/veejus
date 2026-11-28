@@ -2,7 +2,7 @@ import type { Transform } from '@core/placement'
 import type { BlendMode, KeySettings } from '@shared/layers'
 import type { Rgb } from '@shared/protocol'
 import { effectIsActive, type ResolvedEffect } from '@core/modulation/modulation'
-import { EFFECT_DEFS } from '@shared/fx'
+import { EFFECT_DEFS, type EffectType } from '@shared/fx'
 import { BEAT_WRAP, EFFECT_FS, EFFECT_INDEX } from './effectShader'
 import {
   DEFAULT_OUTPUT_OPTIONS,
@@ -162,6 +162,9 @@ export interface MasterTransform {
   y: number
 }
 
+/** Effects that read their own last output (each chain keeps a history pair for them). */
+const HISTORY_EFFECTS: ReadonlySet<EffectType> = new Set<EffectType>(['feedback', 'aura'])
+
 const IDENTITY: MasterTransform = { scale: 0, rotationDeg: 0, x: 0, y: 0 }
 
 /** An effect chain to run: resolved effects (in order) at a beat position. */
@@ -252,6 +255,9 @@ export class Stage {
   /** Camera cut-out for the layer being drawn (set by drawLayer for its quads). */
   private cameraDraw: CameraDraw | null = null
   private blank: WebGLTexture | null = null
+  /** Where you are this frame (see drawYou), half size with mipmaps. */
+  private you: Target | null = null
+  private hasYou = false
   /** Bumped whenever the context is (re)created, so textures know to rebuild. */
   generation = 0
 
@@ -326,7 +332,17 @@ export class Stage {
       'uRot',
       'uOffset',
     ])
-    this.effectU = locate(this.effectProgram, ['uSrc', 'uPrev', 'uRes', 'uType', 'uP', 'uBeat'])
+    this.effectU = locate(this.effectProgram, [
+      'uSrc',
+      'uPrev',
+      'uRes',
+      'uType',
+      'uP',
+      'uBeat',
+      'uYou',
+      'uHasYou',
+      'uYouLods',
+    ])
 
     this.vao = gl.createVertexArray()
     gl.bindVertexArray(this.vao)
@@ -345,15 +361,21 @@ export class Stage {
     this.previewPbo = null
     this.pendingPreview = null
     this.blank = null
+    this.you = null
+    this.hasYou = false
     this.generation++
   }
 
-  private makeTarget(width: number, height: number): Target {
+  private makeTarget(width: number, height: number, levels = 1): Target {
     const gl = this.gl!
     const tex = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_2D, tex)
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA8, width, height)
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      levels > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
+    )
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
@@ -406,7 +428,8 @@ export class Stage {
     this.layout = l
     const { width, height } = l.render
     if (!this.accum || this.accum.width !== width || this.accum.height !== height) {
-      for (const t of [this.accum, this.dst, this.fxA, this.fxB]) this.freeTarget(t)
+      for (const t of [this.accum, this.dst, this.fxA, this.fxB, this.you]) this.freeTarget(t)
+      this.you = null
       for (const h of this.history.values()) {
         this.freeTarget(h.cur)
         this.freeTarget(h.next)
@@ -442,7 +465,9 @@ export class Stage {
 
   /** Rough GPU memory held by render targets, bytes (diagnostics and the budget). */
   get targetBytes(): number {
-    const t = [this.accum, this.dst, this.fxA, this.fxB, this.preview].filter(Boolean) as Target[]
+    const t = [this.accum, this.dst, this.fxA, this.fxB, this.preview, this.you].filter(
+      Boolean,
+    ) as Target[]
     let n = t.reduce((a, x) => a + x.width * x.height * 4, 0)
     for (const h of this.history.values()) n += h.cur.width * h.cur.height * 4 * 2
     return n
@@ -514,6 +539,7 @@ export class Stage {
     const gl = this.gl!
     this.frameNo++
     this.passes = 0
+    this.hasYou = false
     this.final = this.accum
     this.masterTransform = IDENTITY
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.accum!.fb)
@@ -551,6 +577,43 @@ export class Stage {
     this.composite(out.tex, full, draw.opacity, draw.blend, null, true)
   }
 
+  /**
+   * Draw where you are (the live camera's cut-out) into a half-size, mipmapped image of the
+   * whole picture, for effects on any layer that need it (outline, spotlight...). Call after
+   * beginFrame, before the layers; without it this frame has no "you".
+   */
+  drawYou(
+    texture: StageTexture,
+    t: Transform,
+    camera: CameraDraw,
+    key: KeySettings | null,
+    mirror: boolean,
+  ): void {
+    const gl = this.gl
+    if (!gl || this.lost || !this.accum || t.w <= 0 || t.h <= 0) return
+    const w = Math.max(1, Math.round(this.accum.width / 2))
+    const h = Math.max(1, Math.round(this.accum.height / 2))
+    if (!this.you || this.you.width !== w || this.you.height !== h) {
+      this.freeTarget(this.you)
+      this.you = this.makeTarget(w, h, Math.floor(Math.log2(Math.max(w, h))) + 1)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.you.fb)
+    gl.viewport(0, 0, w, h)
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    this.cameraDraw = { ...camera, part: 'fg', fill: 'picture' }
+    this.quad(texture.tex, t, 1, 'normal', key, false, true, mirror)
+    this.cameraDraw = null
+    gl.bindTexture(gl.TEXTURE_2D, this.you.tex)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    this.hasYou = true
+  }
+
+  /** Whether this frame knows where you are (drawYou ran). */
+  get youDrawn(): boolean {
+    return this.hasYou
+  }
+
   private fxTargets(): [Target, Target] {
     const { width, height } = this.accum!
     this.fxA ??= this.makeTarget(width, height)
@@ -563,7 +626,7 @@ export class Stage {
     const [fxA, fxB] = this.fxTargets()
     let cur = src
     for (const fx of effects) {
-      if (fx.type === 'feedback') {
+      if (HISTORY_EFFECTS.has(fx.type)) {
         const key = `${scope}/${fx.id}`
         // Over the GPU memory budget: new trails are skipped (existing ones keep running).
         if (!this.history.has(key) && this.history.size >= Stage.MAX_HISTORY) continue
@@ -623,6 +686,15 @@ export class Stage {
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, (prev ?? src).tex)
     gl.uniform1i(u.uPrev!, 1)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, this.hasYou && this.you ? this.you.tex : this.blankMask())
+    gl.uniform1i(u.uYou!, 2)
+    gl.uniform1i(u.uHasYou!, this.hasYou ? 1 : 0)
+    // How many mip levels the "you" image has (blurs are picked from them).
+    gl.uniform1f(
+      u.uYouLods!,
+      this.you ? Math.floor(Math.log2(Math.max(this.you.width, this.you.height))) : 0,
+    )
     gl.uniform2f(u.uRes!, out.width, out.height)
     gl.uniform1i(u.uType!, EFFECT_INDEX[fx.type])
     const v = EFFECT_DEFS[fx.type].params.map((s) => fx.params[s.name] ?? s.default)

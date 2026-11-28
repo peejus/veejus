@@ -12,7 +12,7 @@ import {
   type AppHandles,
 } from './helpers'
 import type { CameraConfig, CameraStatus } from '../../src/shared/camera'
-import { emptyFxConfig } from '../../src/shared/fx'
+import { defaultParams, emptyFxConfig, type EffectType, type FxConfig } from '../../src/shared/fx'
 
 /**
  * Live Cam: the camera split into you and the room, mixed with the clip layers. Chromium's
@@ -33,6 +33,7 @@ interface CameraTestState {
   masks: number
   maskSize: { width: number; height: number } | null
   hasMask: boolean
+  youDrawn: boolean
 }
 
 const FAKE_CAMERA = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
@@ -341,5 +342,102 @@ test.describe('a green screen splits you from the room', () => {
     await control.getByRole('button', { name: 'The room effects' }).click()
     await expect(control.getByTestId('context-panel')).toContainText('Cam: room')
     await control.getByRole('button', { name: 'The room effects' }).click()
+  })
+
+  // ---- Live Cam effects (Phase C) ------------------------------------------------
+  // The room is a solid dark blue; you are the red square (fx 0.375..0.625, fy 0.25..0.75).
+
+  const NAVY = [0, 0, 128]
+  /** One effect on a camera layer, with some parameters changed (beat motion off by default). */
+  const withEffect = (
+    scope: 'camFg' | 'camBg',
+    type: EffectType,
+    params: Record<string, number> = {},
+  ): FxConfig => {
+    const config = emptyFxConfig()
+    config[scope].effects.push({
+      id: 't1',
+      type,
+      enabled: true,
+      params: { ...defaultParams(type), ...params },
+    })
+    return config
+  }
+  const setFx = (config: FxConfig) => sendToOutput(h.control, { type: 'setFx', config })
+  const at = (fx: number, fy: number) => samplePixel(h.output, fx, fy)
+  const brightness = (p: number[] | null) => (p ? p[0]! + p[1]! + p[2]! : 0)
+
+  test('Live Cam effects: the "you" image is drawn while you are separated', async () => {
+    await h.control.getByLabel('Room fill').selectOption('color')
+    await h.control.getByLabel('Room color').fill('#000080')
+    await expect.poll(async () => near(await room(), NAVY, 10)).toBe(true)
+    await expect.poll(async () => (await cam(h.output)).youDrawn).toBe(true)
+  })
+
+  test('neon outline glows just outside you, not far away', async () => {
+    await setFx(withEffect('camFg', 'outline', { hue: 120, beats: 0 }))
+    // Just above your top edge: green glow over the navy room.
+    await expect.poll(async () => ((await at(0.5, 0.235)) ?? [0, 0, 0])[1]!).toBeGreaterThan(60)
+    expect(near(await room(), NAVY, 10)).toBe(true)
+    await expect.poll(async () => near(await you(), RED, 40)).toBe(true)
+  })
+
+  test('silhouette fills you with a color', async () => {
+    await setFx(withEffect('camFg', 'silhouette', { light: 0 }))
+    await expect.poll(async () => near(await you(), [0, 0, 0], 12)).toBe(true)
+    await setFx(withEffect('camFg', 'silhouette', { light: 1 }))
+    await expect.poll(async () => near(await you(), [255, 255, 255], 12)).toBe(true)
+    expect(near(await room(), NAVY, 10)).toBe(true)
+  })
+
+  test('clones put copies of you to the sides', async () => {
+    // Before: right of you is the room.
+    await setFx(emptyFxConfig())
+    await expect.poll(async () => near(await at(0.68, 0.5), NAVY, 10)).toBe(true)
+    await setFx(withEffect('camFg', 'clones', { count: 1, spread: 0.15, beats: 0, amount: 1 }))
+    await expect.poll(async () => near(await at(0.68, 0.5), NAVY, 30)).toBe(false)
+    await expect.poll(async () => near(await at(0.32, 0.5), NAVY, 30)).toBe(false)
+    await expect.poll(async () => near(await you(), RED, 40)).toBe(true)
+  })
+
+  test('aura rises off you, behind you', async () => {
+    await setFx(withEffect('camFg', 'aura', { hue: 120 }))
+    // Above you, the rising glow builds up.
+    await expect.poll(async () => ((await at(0.5, 0.18)) ?? [0, 0, 0])[1]!).toBeGreaterThan(40)
+    // You stay untinted on top.
+    await expect.poll(async () => near(await you(), RED, 40)).toBe(true)
+  })
+
+  test('spotlight on the room darkens it far from you', async () => {
+    await setFx(withEffect('camBg', 'spotlight', { amount: 1, beats: 0 }))
+    await expect.poll(async () => brightness(await room())).toBeLessThan(25)
+    // Right next to you the room stays lit.
+    await expect.poll(async () => brightness(await at(0.5, 0.22))).toBeGreaterThan(60)
+    await expect.poll(async () => near(await you(), RED, 40)).toBe(true)
+  })
+
+  test('Live Cam effects do nothing without separation', async () => {
+    await setFx(withEffect('camBg', 'spotlight', { amount: 1, beats: 0 }))
+    await h.control.getByLabel('Separation').selectOption('off')
+    await expect.poll(async () => (await cam(h.output)).youDrawn).toBe(false)
+    // The whole picture is the room (navy fill), and the spotlight has no one to light.
+    await expect.poll(async () => near(await you(), NAVY, 10)).toBe(true)
+    await h.control.getByLabel('Separation').selectOption('key')
+    await setFx(emptyFxConfig())
+  })
+
+  test('Looks buttons add their effects to the right camera layer, and take them off', async () => {
+    const { control } = h
+    await control.getByTestId('look-spotlight').click()
+    await expect(control.getByTestId('look-spotlight')).toHaveAttribute('aria-pressed', 'true')
+    await expect(control.getByTestId('fx-dot-camBg')).toBeVisible()
+    await expect.poll(async () => brightness(await room())).toBeLessThan(40)
+    await control.getByTestId('look-neonDj').click()
+    await expect(control.getByTestId('fx-dot-camFg')).toBeVisible()
+    await control.getByTestId('look-spotlight').click()
+    await control.getByTestId('look-neonDj').click()
+    await expect(control.getByTestId('fx-dot-camBg')).toHaveCount(0)
+    await expect(control.getByTestId('fx-dot-camFg')).toHaveCount(0)
+    await expect.poll(async () => near(await room(), NAVY, 10)).toBe(true)
   })
 })

@@ -22,7 +22,7 @@ import {
   type Separation,
 } from '@shared/camera'
 import { BLEND_MODES, KEY_BLUE, KEY_GREEN, type BlendMode } from '@shared/layers'
-import type { FxScope } from '@shared/fx'
+import { CAMERA_PRESETS, PRESET_LABELS, type FxScope, type PresetId } from '@shared/fx'
 import { hexToRgb, rgbToHex } from '@shared/color'
 import { SmartSlider } from './SmartSlider'
 import { chainActive } from './FxPanel'
@@ -187,6 +187,8 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
 
       <SeparationPanel cam={cam} />
 
+      <Looks cam={cam} fx={fx} />
+
       <div className="livecam-layers">
         <LayerPanel
           id="camFg"
@@ -262,6 +264,41 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
         and you. Set the room to <b>Nothing</b> to stand in front of your Background clips.
       </p>
     </div>
+  )
+}
+
+const LOOKS = Object.keys(CAMERA_PRESETS) as PresetId[]
+
+/** One-click Live Cam looks: each toggles a preset on the camera layer it's made for. */
+function Looks({ cam, fx }: { cam: CameraLink; fx: FxLink }) {
+  const separated = cam.config.separation !== 'off'
+  return (
+    <section className="panel livecam-looks" aria-label="Looks">
+      <h2>Looks</h2>
+      <div className="fx-presets">
+        {LOOKS.map((id) => {
+          const scope = CAMERA_PRESETS[id]!
+          const on = fx.presetActive(scope, id)
+          return (
+            <button
+              key={id}
+              className={`fx-preset${on ? ' on' : ''}`}
+              aria-pressed={on}
+              data-testid={`look-${id}`}
+              onClick={() => fx.togglePreset(scope, id)}
+            >
+              <span className="fx-preset-name">{PRESET_LABELS[id].label}</span>
+              <span className="fx-preset-hint">{PRESET_LABELS[id].hint}</span>
+            </button>
+          )
+        })}
+      </div>
+      <p className="hint">
+        {separated
+          ? 'Looks stack; tweak them with FX on You or The room. They follow the beat on their own.'
+          : 'Looks need you separated from the room: turn on separation above.'}
+      </p>
+    </section>
   )
 }
 

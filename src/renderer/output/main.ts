@@ -322,26 +322,17 @@ function camLayerOpacity(id: CameraLayerId, takeover: boolean): number {
 /** Mip level for the room blur: 0..1 is a gentle to a heavy blur. */
 const blurLod = (amount: number) => 1 + amount * 5
 
-function drawCameraLayer(id: CameraLayerId, takeover: boolean, fxBeat: number): void {
-  const dbg = camDebug[id]
-  dbg.part = null
-  dbg.transform = null
-  dbg.opacity = 0
-  const f = camFrame
-  if (!f) return
+/** Is the picture split into you and the room this frame? */
+function cameraSeparated(): boolean {
   const c = camera.currentConfig
-  const separated = c.separation === 'key' || (c.separation === 'person' && !!f.mask)
-  // Until the first mask arrives, the room is the whole picture and you aren't drawn apart.
-  if (id === 'camFg' && !separated) return
-  if (id === 'camBg' && c.bg.fill === 'none') return
-  const l = id === 'camFg' ? c.fg : c.bg
-  const opacity = camLayerOpacity(id, takeover)
-  if (opacity <= 0) return
+  return c.separation === 'key' || (c.separation === 'person' && !!camFrame?.mask)
+}
+
+/** Where a camera layer's picture goes: its fit, plus its chain's modulated motion. */
+function camTransform(id: CameraLayerId, tex: StageTexture): Transform {
+  const c = camera.currentConfig
   const { width, height } = stage.size
-  const t = placeClip(f.tex.width, f.tex.height, width, height, {
-    ...DEFAULT_PLACEMENT,
-    fit: c.fit,
-  })
+  const t = placeClip(tex.width, tex.height, width, height, { ...DEFAULT_PLACEMENT, fit: c.fit })
   const off = resolved?.[id]
   if (off) {
     const k = Math.max(0, 1 + off.scale)
@@ -351,24 +342,63 @@ function drawCameraLayer(id: CameraLayerId, takeover: boolean, fxBeat: number): 
     t.cx += off.x * width
     t.cy += off.y * height
   }
-  const part: CameraDraw['part'] = id === 'camFg' ? 'fg' : separated ? 'bg' : 'whole'
-  const fill = id === 'camBg' ? c.bg.fill : 'camera'
+  return t
+}
+
+/** How a camera layer is cut out and filled. */
+function camDraw(part: CameraDraw['part']): CameraDraw {
+  const c = camera.currentConfig
+  const fill = part === 'fg' ? 'camera' : c.bg.fill
   const edges = maskEdges(c.mask)
+  return {
+    part,
+    mask: c.separation === 'person' ? (camFrame?.mask?.tex ?? null) : null,
+    maskLo: edges.lo,
+    maskHi: edges.hi,
+    fill: fill === 'blur' ? 'blur' : fill === 'color' ? 'color' : 'picture',
+    fillColor: c.bg.color,
+    blurLod: blurLod(c.bg.blur),
+  }
+}
+
+/** Tell the effects where you are this frame (for the Live Cam effects, on any layer). */
+function drawYouMask(): void {
+  const f = camFrame
+  if (!f || !cameraSeparated()) return
+  const c = camera.currentConfig
+  stage.drawYou(
+    f.tex,
+    camTransform('camFg', f.tex),
+    camDraw('fg'),
+    c.separation === 'key' ? c.key : null,
+    c.mirror,
+  )
+}
+
+function drawCameraLayer(id: CameraLayerId, takeover: boolean, fxBeat: number): void {
+  const dbg = camDebug[id]
+  dbg.part = null
+  dbg.transform = null
+  dbg.opacity = 0
+  const f = camFrame
+  if (!f) return
+  const c = camera.currentConfig
+  const separated = cameraSeparated()
+  // Until the first mask arrives, the room is the whole picture and you aren't drawn apart.
+  if (id === 'camFg' && !separated) return
+  if (id === 'camBg' && c.bg.fill === 'none') return
+  const l = id === 'camFg' ? c.fg : c.bg
+  const opacity = camLayerOpacity(id, takeover)
+  if (opacity <= 0) return
+  const t = camTransform(id, f.tex)
+  const part: CameraDraw['part'] = id === 'camFg' ? 'fg' : separated ? 'bg' : 'whole'
   stage.drawLayer(f.tex, t, {
     opacity,
     blend: l.blend,
     key: c.separation === 'key' && part !== 'whole' ? c.key : null,
     mirror: c.mirror,
     fx: { scope: id, effects: resolved?.[id].effects ?? [], beat: fxBeat },
-    camera: {
-      part,
-      mask: c.separation === 'person' ? (f.mask?.tex ?? null) : null,
-      maskLo: edges.lo,
-      maskHi: edges.hi,
-      fill: fill === 'blur' ? 'blur' : fill === 'color' ? 'color' : 'picture',
-      fillColor: c.bg.color,
-      blurLod: blurLod(c.bg.blur),
-    },
+    camera: camDraw(part),
   })
   dbg.part = part
   dbg.opacity = opacity
@@ -850,6 +880,7 @@ function frame(now: number): void {
   stage.beginFrame(background)
   updateSegmenter(now)
   prepareCamera()
+  drawYouMask()
   drawCameraAt(null, takeover, fxBeat)
   for (const id of LAYER_IDS) {
     const layer = layers[id]
@@ -1015,6 +1046,7 @@ function frame(now: number): void {
         masks: seg.masksReceived,
         maskSize: seg.lastMaskSize,
         hasMask: !!camFrame?.mask,
+        youDrawn: stage.youDrawn,
       },
       current: cur
         ? {

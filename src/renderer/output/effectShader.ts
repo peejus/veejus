@@ -25,6 +25,11 @@ export const EFFECT_INDEX: Record<EffectType, number> = {
   slice: 15,
   twirl: 16,
   mystify: 17,
+  outline: 18,
+  silhouette: 19,
+  clones: 20,
+  aura: 21,
+  spotlight: 22,
 }
 
 /** uBeat wraps here; every beat count the effects offer divides it. */
@@ -39,6 +44,11 @@ uniform vec2 uRes;            // px
 uniform int uType;
 uniform vec4 uP;              // parameters in EFFECT_DEFS order
 uniform float uBeat;          // beat position (wrapped)
+// Live Cam: where you are, as alpha, over the whole picture (half size, mipmapped: coarser
+// levels are a cheap blur). Without it, the camera effects do nothing.
+uniform sampler2D uYou;
+uniform bool uHasYou;
+uniform float uYouLods;
 out vec4 outColor;
 
 const float PI = 3.14159265;
@@ -83,6 +93,18 @@ float segDist(vec2 p, vec2 a, vec2 b) {
 
 // Position within a cycle of n beats, 0..1 (n > 0).
 float cyc(float n) { return fract(uBeat / n); }
+
+// You, blurred: mip level lod of the "you" image (0 at the sharpest).
+float you(vec2 uv, float lod) { return uHasYou ? textureLod(uYou, uv, clamp(lod, 0.0, uYouLods)).a : 0.0; }
+
+// A mip level that blurs over about px pixels of the full-size picture (the image is half size).
+float lodFor(float px) { return log2(max(1.0, px * 0.5)); }
+
+// Premultiplied "a over b".
+vec4 over(vec4 a, vec4 b) { return a + b * (1.0 - a.a); }
+
+// A flare that starts each n-beat cycle and fades (1 steady when n is 0).
+float flare(float n) { return n > 0.0 ? 0.35 + 0.65 * pow(1.0 - cyc(n), 2.0) : 1.0; }
 
 // Brighten premultiplied color without going past its alpha.
 vec4 brighten(vec4 c, float k) { return vec4(min(c.rgb * k, vec3(c.a)), c.a); }
@@ -257,6 +279,59 @@ void main() {
     add = min(add * amt, vec3(1.0));
     // Screen the lines over the picture (premultiplied).
     outColor = vec4(c.rgb + add - c.rgb * add, max(c.a, cover * amt));
+  } else if (uType == 18) {               // neon outline: a glow just outside you
+    float w = uP.y * uRes.y;
+    float inside = you(uv, 0.0);
+    float near = you(uv, lodFor(w));
+    float far = you(uv, lodFor(w * 3.0));
+    // A bright core hugging the edge and a wider, softer halo.
+    float ring = clamp((near - inside) * 4.0 + (far - inside) * 1.5, 0.0, 1.0);
+    float g = ring * amt * flare(uP.w);
+    vec3 col = hsv(uP.z / 360.0);
+    // Glow added (premultiplied), so it shows on a cut-out layer and over a whole picture.
+    outColor = clamp(c + vec4(col * g, g), 0.0, 1.0);
+  } else if (uType == 19) {               // silhouette: fill you with a color
+    float m = you(uv, 0.0) * amt;
+    float steps = uP.w > 0.0 ? floor(uBeat / uP.w) : 0.0;
+    vec3 hue = hsv(fract(uP.y / 360.0 + steps * 0.17));
+    vec3 col = uP.z < 0.5 ? hue * uP.z * 2.0 : mix(hue, vec3(1.0), (uP.z - 0.5) * 2.0);
+    outColor = vec4(mix(c.rgb, col * c.a, m), c.a);
+  } else if (uType == 20) {               // clones: copies of the picture to each side, behind it
+    float swing = uP.w > 0.0 ? 0.5 - 0.5 * cos(2.0 * PI * cyc(uP.w)) : 1.0;
+    vec4 acc = c;
+    int n = int(uP.y + 0.5);
+    for (int i = 1; i <= 4; i++) {
+      if (i > n) break;
+      float d = uP.z * float(i) * swing / float(n);
+      float fade = amt * (1.0 - 0.15 * float(i - 1));
+      vec4 l = sampleInside(uv + vec2(d, 0.0));
+      vec4 r = sampleInside(uv - vec2(d, 0.0));
+      l.rgb = hueRotate(l.a > 0.0 ? l.rgb / l.a : vec3(0.0), 40.0 * float(i)) * l.a;
+      r.rgb = hueRotate(r.a > 0.0 ? r.rgb / r.a : vec3(0.0), -40.0 * float(i)) * r.a;
+      acc = over(acc, over(l, r) * fade);
+    }
+    outColor = acc;
+  } else if (uType == 21) {               // aura: the past drifts up and fades, with a glowing edge
+    vec2 drift = vec2(sin(uv.y * 23.0 + uBeat * 2.0) * 0.0015, uP.y);
+    vec4 prev = max(texture(uPrev, uv - drift) * amt - 1.0 / 255.0, 0.0);
+    vec3 col = hsv(uP.z / 360.0);
+    // Tint what rises towards the aura's color.
+    prev.rgb = mix(prev.rgb, col * prev.a, 0.6);
+    float inside = you(uv, 0.0);
+    float edge = clamp((you(uv, lodFor(uRes.y * 0.012)) - inside) * 2.5, 0.0, 1.0);
+    vec4 glow = vec4(col, 1.0) * edge * uP.w * 0.6;
+    // You stay on top, untinted; the aura rises behind.
+    outColor = clamp(over(c, prev + glow), 0.0, 1.0);
+  } else if (uType == 22) {               // spotlight: darken everything far from you
+    if (!uHasYou) {
+      outColor = c;
+    } else {
+      float lightAt = clamp(you(uv, 2.0 + uP.y * 5.0) * (2.0 + 4.0 * uP.y), 0.0, 1.0);
+      float k = mix(1.0, lightAt, amt);
+      // A beat flash lifts the darkness for a moment.
+      if (uP.z > 0.0) k = mix(k, 1.0, 0.5 * pow(1.0 - cyc(uP.z), 3.0) * amt);
+      outColor = vec4(c.rgb * k, c.a);
+    }
   } else {                                // feedback / trails: lighten over the decayed past
     // The small bias makes trails fade out fully instead of sticking at an 8-bit residue
     // (round(v * 0.98) == v for small v).

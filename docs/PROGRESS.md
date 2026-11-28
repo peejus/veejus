@@ -1989,3 +1989,47 @@ Asked for: Phase B of the Live Cam plan: separate the DJ from the background, an
 - The mask is about one camera frame behind the picture, and its edge is a soft threshold of a 256-wide mask (no edge-aware upscaling yet). Fast movement can show a thin halo.
 - The room's blur also blurs you into it (it's the whole picture, blurred).
 - Camera controls still aren't MIDI-mappable (Phase D), and the watchdog doesn't yet lower the segmentation rate when frames drop.
+
+## Live Cam, Phase C: effects that follow you (2026-11-28)
+
+Asked for: Phase C of the Live Cam plan: mask-aware effects and quick looks.
+
+### What was built
+
+- **Five Live Cam effects**, in **+ Add effect** on every layer (labelled _Live Cam_):
+  - **Neon outline:** a colored glow just outside you, with a bright core and a softer halo; it flares every N beats (0 = steady). Brightness, width, hue.
+  - **Silhouette:** fills you with black, a color or white (one slider from dark through color to light), optionally stepping round the color wheel every N beats.
+  - **Clones:** 1–4 copies on each side, hue-shifted, behind you; they swing out and back over N beats.
+  - **Aura:** what's around you rises and fades like smoke, with a glowing edge; you stay on top, untinted.
+  - **Spotlight:** darkens everything except near you, with an optional flash on the beat. Made for the room.
+- They follow where you are on the picture, so they work on the room or the master too. Without the camera finding you they do nothing.
+- **Looks** in the Live Cam tab: **Neon Outline**, **Ghost Trails**, **Shadow**, **Clone Army**, **Aura** and **Spotlight**, each toggled onto the camera layer it suits, stackable, and editable under FX. The camera layers' and the master's FX panels list them too; clip layers' don't.
+
+### How
+
+- `Stage.drawYou` draws your cut-out each frame (half size, with mipmaps) and every effect pass samples it (`uYou`); its blurrier mip levels make glows and the spotlight's falloff cheap. It costs one half-size pass and a mipmap build per frame while you are separated.
+- The aura keeps a history pair per chain, like feedback trails, and counts towards the same 6-pair GPU budget.
+
+### Files
+
+- `src/shared/fx.ts` (effect types and parameters, `CAMERA_EFFECTS`, the looks and `CAMERA_PRESETS`), `src/renderer/output/effectShader.ts`, `src/renderer/output/stage.ts`, `src/renderer/output/main.ts`, `src/core/modulation/modulation.ts`, `src/renderer/control/FxPanel.tsx`, `src/renderer/control/LiveCamView.tsx`.
+
+### Tests
+
+- Unit (`tests/unit/camera.test.ts`, now 18 tests): camera effects fit four parameters with defaults in range, are skipped at zero (except the aura's history), and every look targets a camera layer with valid effects.
+- End-to-end (`tests/e2e/livecam.spec.ts`, now 22 tests), on the green-screen fake camera: the "you" image is drawn while separated; the outline glows just outside you; the silhouette turns you black or white; clones appear to both sides; the aura builds up above you while you stay red; the spotlight darkens the room far from you but not near; the effects do nothing with separation off; Looks buttons add and remove their effects on the right layers.
+- The output held 60 fps with each look on (fake camera, this machine).
+
+### Manual test script
+
+1. Live Cam, camera on, finding you. Click **Neon Outline**: a magenta glow hugs you and flares on each beat. Set a tempo (tap or audio) to see it lock.
+2. Add **Shadow**: you become black with a cyan edge. Add **Clone Army**: copies swing out on every other beat.
+3. Click **Spotlight**: the room goes dark except around you; it follows you as you move.
+4. Turn the Looks off. Under **FX** on You, add **Aura** and move: the glow rises off you. Add **Feedback / trails** instead (Ghost Trails) and wave your arms.
+5. Put **Neon outline** on the **Master** chain: the glow is drawn over everything, around you.
+
+### Known limits
+
+- Tried only with the fake cameras, not a real person: the look of each effect on real footage (and how well it follows a moving outline) needs your check.
+- Effects use where you were at the start of the frame: an effect that moves you (shake, zoom on your layer) doesn't move the outline with it.
+- Edge particles from the plan aren't built (see `docs/LIVE_CAMERA_PLAN.md`); Aura is the nearest effect.

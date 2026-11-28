@@ -203,10 +203,15 @@ export function effectIsActive(fx: ResolvedEffect): boolean {
     case 'slice':
     case 'twirl':
     case 'mystify':
+    case 'outline':
+    case 'silhouette':
+    case 'clones':
+    case 'spotlight':
       return a > 1e-4
     case 'hueRotate':
       return a > 0.05 && a < 359.95
     case 'feedback':
+    case 'aura':
       // Trails keep history even at a moment of zero amount, so feedback is always live.
       return true
   }
