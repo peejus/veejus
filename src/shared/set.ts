@@ -7,7 +7,7 @@
 import { isAnalysisSettings, isAudioSource, type AnalysisSettings, type AudioSource } from './audio'
 import { isBeatSettings, type BeatSettings } from './beat'
 import { isAutoPlaySettings, type AutoPlaySettings } from './autoplay'
-import { isCameraConfig, type CameraConfig } from './camera'
+import { readCameraConfig, type CameraConfig } from './camera'
 import { isFxConfig, type FxConfig } from './fx'
 import { isLayersConfig, isMasterSettings, type LayersConfig, type MasterSettings } from './layers'
 import { isMidiSettings, type MidiSettings } from './midi'
@@ -183,6 +183,10 @@ export function checkSet(v: unknown): { ok: true; set: VeejusSet } | { ok: false
     return fail('audio settings')
   if (!isOutputOptions(v.output)) return fail('output options')
   if (v.autoPlay !== undefined && !isAutoPlaySettings(v.autoPlay)) return fail('auto-play settings')
-  if (v.camera !== undefined && !isCameraConfig(v.camera)) return fail('camera settings')
-  return { ok: true, set: v as unknown as VeejusSet }
+  let camera: CameraConfig | undefined
+  if (v.camera !== undefined) {
+    camera = readCameraConfig(v.camera) ?? undefined
+    if (!camera) return fail('camera settings')
+  }
+  return { ok: true, set: { ...v, ...(camera ? { camera } : {}) } as unknown as VeejusSet }
 }

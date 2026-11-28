@@ -3,8 +3,9 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { FIXTURES, newProfile, pad } from './helpers'
 
-// The packaged app (npm run dist): it starts, connects its windows, plays a clip, and finds
-// the bundled Ableton Link module. Skipped until the installer has been built.
+// The packaged app (npm run dist): it starts, connects its windows, plays a clip, finds you
+// with the bundled segmentation model (resources/vision), and finds the bundled Ableton Link
+// module. Skipped until the installer has been built.
 
 const EXE = resolve(
   __dirname,
@@ -19,6 +20,7 @@ test('the packaged app starts and plays', async () => {
   test.setTimeout(60_000)
   const app = await electron.launch({
     executablePath: EXE,
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
     env: { ...process.env, VEEJUS_USER_DATA: newProfile() },
   })
   try {
@@ -60,6 +62,16 @@ test('the packaged app starts and plays', async () => {
         ),
       )
       .toBe(true)
+
+    // Live Cam: the segmentation runtime and model load from resources/vision.
+    await control.getByTestId('view-livecam').click()
+    await control.getByTestId('camera-toggle').click()
+    await expect(control.getByTestId('separation-status')).toHaveAttribute(
+      'data-state',
+      'running',
+      { timeout: 30_000 },
+    )
+    await control.getByTestId('camera-toggle').click()
 
     // Ableton Link loads from resources/native when it was built before packaging.
     const linkBundled = existsSync(

@@ -5,6 +5,7 @@ import {
   type CameraConfig,
   type CameraDevice,
   type CameraStatus,
+  type SeparationStatus,
 } from '@shared/camera'
 import type { Stage, StageTexture } from '../stage'
 
@@ -30,11 +31,15 @@ export class CameraSource {
   /** The capture the current stream was opened for (device / resolution). */
   private openedKey = ''
   private status: CameraStatus = { state: 'off' }
+  private separation: SeparationStatus | null = null
   private devices: CameraDevice[] = []
   private texture: StageTexture | null = null
   private textureGeneration = -1
   private hasTexture = false
   private newFrame = false
+  private mipmapped = false
+  /** Counts camera frames as they arrive (the segmenter feeds on new ones). */
+  frameSeq = 0
   private frameWatch = 0
   private framesInWindow = 0
   private windowStart = 0
@@ -56,6 +61,11 @@ export class CameraSource {
 
   get currentConfig(): CameraConfig {
     return this.config
+  }
+
+  /** The playing camera video (frames for the segmenter). */
+  get element(): HTMLVideoElement {
+    return this.video
   }
 
   /** The camera's frame size, once frames arrive. */
@@ -81,8 +91,16 @@ export class CameraSource {
   }
 
   private setStatus(status: CameraStatus): void {
-    this.status = status
-    this.events.onStatus({ ...status })
+    const { separation: _drop, ...rest } = status
+    void _drop
+    this.status = this.separation ? { ...rest, separation: this.separation } : rest
+    this.events.onStatus({ ...this.status })
+  }
+
+  /** The segmenter's state, reported as part of the camera's status. */
+  setSeparation(s: SeparationStatus | null): void {
+    this.separation = s
+    this.setStatus(this.status)
   }
 
   private async start(retried = false): Promise<void> {
@@ -169,6 +187,7 @@ export class CameraSource {
     const onFrame = (now: number) => {
       if (token !== this.token) return
       this.newFrame = true
+      this.frameSeq++
       this.framesInWindow++
       const elapsed = now - this.windowStart
       if (elapsed >= FPS_WINDOW_MS) {
@@ -192,23 +211,35 @@ export class CameraSource {
 
   /**
    * The texture holding the latest camera frame, uploading a new one if it arrived since the
-   * last call; null when there's nothing to show yet. Call once per drawn frame.
+   * last call; null when there's nothing to show yet. Call once per drawn frame. With
+   * `mipmaps`, the texture also gets mipmaps (for blurring the room).
    */
-  frameTexture(): StageTexture | null {
+  frameTexture(mipmaps = false): StageTexture | null {
     if (this.status.state !== 'running' || !this.stage.ready) return null
     if (!this.texture || this.textureGeneration !== this.stage.generation) {
       this.texture = this.stage.createTexture()
       this.textureGeneration = this.stage.generation
       this.hasTexture = false
+      this.mipmapped = false
     }
     const tex = this.texture
     if (!tex) return null
     const w = this.video.videoWidth
     const h = this.video.videoHeight
-    if (w > 0 && h > 0 && (this.newFrame || !this.hasTexture)) {
+    const uploaded = w > 0 && h > 0 && (this.newFrame || !this.hasTexture)
+    if (uploaded) {
       this.stage.upload(tex, this.video, w, h)
       this.newFrame = false
       this.hasTexture = true
+    }
+    // A new frame replaces level 0, so its mipmaps are rebuilt; switching off goes back to
+    // plain sampling (stale mip levels would make the texture incomplete).
+    if (this.hasTexture && mipmaps && (uploaded || !this.mipmapped)) {
+      this.stage.setMipmaps(tex, true)
+      this.mipmapped = true
+    } else if (this.mipmapped && (!mipmaps || uploaded)) {
+      this.stage.setMipmaps(tex, false)
+      this.mipmapped = false
     }
     return this.hasTexture ? tex : null
   }

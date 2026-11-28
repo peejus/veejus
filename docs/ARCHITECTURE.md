@@ -132,17 +132,22 @@
 
 ```
  control: useCamera (CameraConfig, owned here) ──setCamera / requestCameraDevices──▶ output
-          LiveCamView (the Live Cam tab)      ◀──cameraStatus / cameraDevices────────
- output:  CameraSource: getUserMedia ─▶ <video> ─▶ requestVideoFrameCallback marks a new frame
- frame:   for each clip layer (and before the first): if the camera's slot is here,
-              CameraSource.frameTexture() (upload only when new) ─▶ placeClip(fit) ─▶ Stage.drawLayer(mirror)
+          LiveCamView (the Live Cam tab)      ◀──cameraStatus (with separation) / cameraDevices──
+ output:  CameraSource: getUserMedia ─▶ <video> ─▶ requestVideoFrameCallback counts new frames
+          Segmenter: new frame? worker free? ─▶ createImageBitmap(256 wide) ─▶ segmenter worker
+          segmenter.worker: MediaPipe ImageSegmenter (GPU, else CPU) ─▶ smoothed 8-bit mask ─▶ back
+ frame:   prepareCamera: camera texture (mipmapped when the room is blurred) + latest mask texture
+          before the clip layers and after each one: the room, then you, if their slot is here
+              ─▶ Stage.drawLayer(camera: part fg/bg/whole, mask or key, fill) ─▶ their own FX chain
 ```
 
-- **`src/shared/camera.ts`:** `CameraConfig` (on/off, device id + name, resolution, mirror, fit, slot, layer mix), `CameraStatus`, guards, and `pickCamera` (saved id, else same name, else the default).
+- **`src/shared/camera.ts`:** `CameraConfig` (on/off, device id + name, resolution, mirror, fit, separation, mask shaping, key, and the two layers `fg` / `bg` with their slots and the room's fill), `CameraStatus` with `SeparationStatus`, guards, `readCameraConfig` (upgrades Phase A sets: their one layer becomes the room, separation off), `maskEdges` and `pickCamera`.
 - **Capture is in the output window**, like audio, so frames never cross processes. Main allows `media` with audio and/or video for the output window only, and asks macOS for camera access.
-- **Mixing:** the camera is drawn like a clip layer, at the place its slot gives (`cameraDrawsAfter`). It follows takeover dim/hide when it's below Takeover, and clip-layer solo hides it. The layer shader's `uFlipH` mirrors it.
+- **Segmentation runs in a worker** (`camera/segmenter.worker.ts`), one frame at a time, so it never queues up or blocks the render loop. The render loop always draws the newest mask it has; a mask is about one camera frame behind the picture. The model (`selfie_segmenter.tflite`, 250 KB) and MediaPipe's WASM runtime ship with the app and are served at `veejus-media://vision/<name>` from a fixed list (`mediaProtocol.ts`: `resources/vision` when packaged; the MediaPipe package and `resources/models` in development). Nothing is fetched from the network.
+- **Cutting and filling, in the layer shader:** `uMaskMode` keeps you (mask) or the room (1 − mask); the mask comes from the texture (`smoothstep` between `maskEdges`) or from the chroma key. The room's fill is the picture (with the hole), a blur (9 taps from a mip level), or a solid color (no hole). `uFlipH` mirrors picture and mask together, since the mask is made from the unmirrored frame.
+- **Mixing:** each camera layer draws at the place its slot gives (`cameraDrawsAfter`); in the same slot the room draws first. They follow takeover dim/hide when below Takeover, clip-layer solo hides them, and their FX scopes `camFg` / `camBg` work like a clip layer's (effects, modulated opacity and motion). Older sets have no chains for them; `isFxConfig` accepts that and `withAllScopes` fills them in.
 - **Sets** keep `camera` (optional) with `enabled: false`: opening a set never turns a camera on.
-- The plan for separating the DJ from the background is in `docs/LIVE_CAMERA_PLAN.md`.
+- The plan for the next phases is in `docs/LIVE_CAMERA_PLAN.md`.
 
 ## Sets, persistence and recovery
 

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { BAND_NAMES } from '@shared/audio'
-import { LAYER_NAMES } from '@shared/layers'
 import {
   CHAIN_PARAMS,
   EFFECT_DEFS,
@@ -11,6 +10,7 @@ import {
   LFO_SHAPES,
   PRESET_IDS,
   PRESET_LABELS,
+  SCOPE_NAMES,
   targetSpec,
   type EffectInstance,
   type EffectType,
@@ -26,7 +26,7 @@ import { SmartSlider, formatByStep, type LiveSource } from './SmartSlider'
 import type { FxLink } from './useFx'
 import { targetKey } from '@shared/midi'
 
-export const SCOPE_NAMES: Record<FxScope, string> = { ...LAYER_NAMES, master: 'Master' }
+export { SCOPE_NAMES }
 
 /** Whether a chain has anything switched on (for the mixer's FX dot). */
 export function chainActive(chain: FxChain): boolean {

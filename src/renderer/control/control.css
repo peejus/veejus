@@ -2770,7 +2770,7 @@ button.slider-value:disabled {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-width: 760px;
+  max-width: 900px;
 }
 .livecam-header {
   display: flex;
@@ -2838,4 +2838,21 @@ button.slider-value:disabled {
 }
 .livecam .hint {
   margin: 10px 0 0;
+}
+.livecam-layers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+.livecam-layers .livecam-grid {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+.livecam-header select {
+  max-width: 280px;
+}
+.livecam-header .fx-button {
+  margin-left: 2px;
+}
+.livecam-footnote {
+  margin: 0;
 }

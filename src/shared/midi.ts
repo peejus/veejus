@@ -2,7 +2,7 @@
 
 import { BANK_NAMES, PAD_COLS, PAD_ROWS, QUANTIZES, type PadRunState, type Quantize } from './pads'
 import { LAYER_IDS, LAYER_NAMES, type LayerId } from './layers'
-import { FX_SCOPES, type FxScope } from './fx'
+import { FX_SCOPES, SCOPE_NAMES, type FxScope } from './fx'
 
 // ---- Messages -------------------------------------------------------------------
 
@@ -95,7 +95,7 @@ export function targetLabel(
     case 'masterBrightness':
       return 'Master brightness'
     case 'effectParam': {
-      const scope = t.scope === 'master' ? 'Master' : LAYER_NAMES[t.scope]
+      const scope = SCOPE_NAMES[t.scope]
       return `${scope}: ${effectName?.(t.effectId) ?? 'effect'} ${t.param}`
     }
   }

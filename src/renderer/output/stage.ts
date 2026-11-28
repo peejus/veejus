@@ -55,27 +55,61 @@ uniform vec3 uKeyColor;
 uniform float uSimilarity, uSmoothness, uSpill, uThreshold, uSoftness;
 uniform bool uInvert;
 uniform bool uIsolated;       // draw onto transparent, premultiplied (for effect chains)
+// Live camera: split into you (foreground) and the room (background).
+uniform int uMaskMode;        // 0 none (clips), 1 keep you, 2 keep the room
+uniform bool uMaskFromKey;    // the key says what is the room; else the mask texture
+uniform sampler2D uMask;      // person confidence (R), same orientation as uTex
+uniform float uMaskLo, uMaskHi;
+uniform int uFill;            // 0 the picture, 1 blurred picture, 2 solid color
+uniform vec3 uFillColor;
+uniform float uBlurLod;       // mip level to blur from (the texture has mipmaps when blurring)
 out vec4 outColor;
 
 vec2 chroma(vec3 c) {
   return vec2(-0.168736 * c.r - 0.331264 * c.g + 0.5 * c.b, 0.5 * c.r - 0.418688 * c.g - 0.081312 * c.b);
 }
 
+// A soft blur: 9 taps from a coarser mip level.
+vec4 blurred(vec2 uv) {
+  vec2 px = exp2(uBlurLod) / vec2(textureSize(uTex, 0));
+  vec4 s = vec4(0.0);
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++)
+      s += textureLod(uTex, uv + vec2(float(x), float(y)) * px, uBlurLod);
+  return s / 9.0;
+}
+
 void main() {
-  vec4 t = texture(uTex, vUv);
+  vec4 t = uFill == 1 ? blurred(vUv) : texture(uTex, vUv);
   vec3 c = t.a > 0.0 ? t.rgb / t.a : vec3(0.0);
   float a = t.a;
+  // How much of this pixel the key keeps (1 = not keyed out).
+  float keep = 1.0;
   if (uKeyMode == 1) {
     float d = distance(chroma(c), chroma(uKeyColor)) / 0.7;
-    a *= smoothstep(uSimilarity, uSimilarity + uSmoothness + 1e-4, d);
-    // Spill: pull the key color's tint out of what remains near the key.
-    float near = 1.0 - smoothstep(uSimilarity, uSimilarity + uSmoothness + 0.3, d);
-    float luma = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(c, vec3(luma), clamp(uSpill * near, 0.0, 1.0));
+    keep = smoothstep(uSimilarity, uSimilarity + uSmoothness + 1e-4, d);
+    // Spill: pull the key color's tint out of what remains near the key (not for the room).
+    if (uMaskMode != 2) {
+      float near = 1.0 - smoothstep(uSimilarity, uSimilarity + uSmoothness + 0.3, d);
+      float luma = dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(c, vec3(luma), clamp(uSpill * near, 0.0, 1.0));
+    }
   } else if (uKeyMode == 2) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     float k = smoothstep(uThreshold, uThreshold + uSoftness + 1e-4, l);
-    a *= uInvert ? 1.0 - k : k;
+    keep = uInvert ? 1.0 - k : k;
+  }
+  if (uFill == 2) {
+    c = uFillColor;
+    a = 1.0;
+  }
+  if (uMaskMode == 0) {
+    a *= keep;
+  } else {
+    float you = uMaskFromKey ? keep : smoothstep(uMaskLo, uMaskHi, texture(uMask, vUv).r);
+    // The room as it is leaves a hole where you are; blurred and solid fills don't.
+    if (uMaskMode == 1) a *= you;
+    else if (uFill == 0) a *= 1.0 - you;
   }
   a *= uOpacity;
   if (uIsolated) {
@@ -161,6 +195,21 @@ export interface LayerDraw {
   fx?: FxPass | null
   /** Flip the picture left-right inside its rectangle (the live camera's mirror). */
   mirror?: boolean
+  /** Live camera: draw only you or only the room. */
+  camera?: CameraDraw | null
+}
+
+/** How a live-camera layer is cut out and filled. */
+export interface CameraDraw {
+  part: 'fg' | 'bg' | 'whole'
+  /** The person mask (R8, confidence), or null to cut by `key` instead. */
+  mask: WebGLTexture | null
+  maskLo: number
+  maskHi: number
+  fill: 'picture' | 'blur' | 'color'
+  fillColor: Rgb
+  /** Mip level to blur from (fill 'blur'; the texture must have mipmaps). */
+  blurLod: number
 }
 
 interface Target {
@@ -200,6 +249,9 @@ export class Stage {
   private previewPboBytes = 0
   private pendingPreview: { fence: WebGLSync; width: number; height: number } | null = null
   private lost = false
+  /** Camera cut-out for the layer being drawn (set by drawLayer for its quads). */
+  private cameraDraw: CameraDraw | null = null
+  private blank: WebGLTexture | null = null
   /** Bumped whenever the context is (re)created, so textures know to rebuild. */
   generation = 0
 
@@ -257,6 +309,14 @@ export class Stage {
       'uFlipV',
       'uFlipH',
       'uIsolated',
+      'uMaskMode',
+      'uMaskFromKey',
+      'uMask',
+      'uMaskLo',
+      'uMaskHi',
+      'uFill',
+      'uFillColor',
+      'uBlurLod',
     ])
     this.masterU = locate(this.masterProgram, [
       'uSrc',
@@ -284,6 +344,7 @@ export class Stage {
     this.history.clear()
     this.previewPbo = null
     this.pendingPreview = null
+    this.blank = null
     this.generation++
   }
 
@@ -403,6 +464,50 @@ export class Stage {
     this.gl?.deleteTexture(target.tex)
   }
 
+  /** A single-channel mask texture (person confidence), for `uploadMask`. */
+  createMaskTexture(): StageTexture | null {
+    if (!this.gl || this.lost) return null
+    return { tex: createClipTexture(this.gl), width: 0, height: 0 }
+  }
+
+  /** Upload a `width`x`height` 8-bit mask, row 0 at the top (like clip frames). */
+  uploadMask(target: StageTexture, data: Uint8Array, width: number, height: number): void {
+    const gl = this.gl
+    if (!gl || this.lost) return
+    gl.bindTexture(gl.TEXTURE_2D, target.tex)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, data)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    target.width = width
+    target.height = height
+  }
+
+  /**
+   * Give a texture mipmaps of what it holds now (for blurring from a coarser level), or turn
+   * mipmapped sampling off again. Call after each upload while blurring.
+   */
+  setMipmaps(target: StageTexture, on: boolean): void {
+    const gl = this.gl
+    if (!gl || this.lost) return
+    gl.bindTexture(gl.TEXTURE_2D, target.tex)
+    if (on) gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, on ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
+  }
+
+  /** Bound to the mask unit when there is no mask (an unbound sampler would be incomplete). */
+  private blankMask(): WebGLTexture {
+    if (!this.blank) {
+      const gl = this.gl!
+      this.blank = createClipTexture(gl)
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1))
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    }
+    return this.blank
+  }
+
   /** Start a frame: the composite becomes the background color. */
   beginFrame(background: Rgb): void {
     if (!this.ensureTargets()) return
@@ -425,8 +530,10 @@ export class Stage {
       return
     const active = draw.fx ? draw.fx.effects.filter(effectIsActive) : []
     const mirror = !!draw.mirror
+    this.cameraDraw = draw.camera ?? null
     if (active.length === 0) {
       this.composite(texture.tex, t, draw.opacity, draw.blend, draw.key, false, mirror)
+      this.cameraDraw = null
       return
     }
     // Draw the keyed clip alone onto a transparent full-size image, run the chain over it,
@@ -438,6 +545,7 @@ export class Stage {
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
     this.quad(texture.tex, t, 1, 'normal', draw.key, false, true, mirror)
+    this.cameraDraw = null
     const out = this.runChain(fxA, active, draw.fx!.scope, draw.fx!.beat)
     const full: Transform = { cx: width / 2, cy: height / 2, w: width, h: height, rotation: 0 }
     this.composite(out.tex, full, draw.opacity, draw.blend, null, true)
@@ -579,6 +687,20 @@ export class Stage {
     gl.uniform1i(u.uBlend!, BLEND_INDEX[blend])
     gl.uniform1i(u.uFlipV!, flipV ? 1 : 0)
     gl.uniform1i(u.uFlipH!, flipH ? 1 : 0)
+    const cam = this.cameraDraw
+    const maskMode = !cam || cam.part === 'whole' ? 0 : cam.part === 'fg' ? 1 : 2
+    gl.uniform1i(u.uMaskMode!, maskMode)
+    gl.uniform1i(u.uMaskFromKey!, cam && !cam.mask ? 1 : 0)
+    gl.uniform1i(u.uFill!, !cam ? 0 : cam.fill === 'blur' ? 1 : cam.fill === 'color' ? 2 : 0)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, cam?.mask ?? this.blankMask())
+    gl.uniform1i(u.uMask!, 2)
+    if (cam) {
+      gl.uniform1f(u.uMaskLo!, cam.maskLo)
+      gl.uniform1f(u.uMaskHi!, cam.maskHi)
+      gl.uniform3f(u.uFillColor!, cam.fillColor[0], cam.fillColor[1], cam.fillColor[2])
+      gl.uniform1f(u.uBlurLod!, cam.blurLod)
+    }
     gl.uniform1i(u.uIsolated!, isolated ? 1 : 0)
     gl.uniform1i(u.uKeyMode!, !k || k.mode === 'none' ? 0 : k.mode === 'chroma' ? 1 : 2)
     if (k) {

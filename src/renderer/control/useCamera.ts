@@ -5,7 +5,10 @@ import {
   type CameraDevice,
   type CameraLayerConfig,
   type CameraStatus,
+  type MaskSettings,
+  type RoomLayerConfig,
 } from '@shared/camera'
+import type { KeySettings } from '@shared/layers'
 import { isOutputToControl } from '@shared/protocol'
 import { bridge } from './bridge'
 
@@ -13,8 +16,13 @@ export interface CameraLink {
   config: CameraConfig
   status: CameraStatus
   devices: CameraDevice[]
-  set(patch: Partial<Omit<CameraConfig, 'layer'>>): void
-  setLayer(patch: Partial<CameraLayerConfig>): void
+  set(patch: Partial<Omit<CameraConfig, 'fg' | 'bg' | 'mask' | 'key'>>): void
+  /** You (the DJ). */
+  setFg(patch: Partial<CameraLayerConfig>): void
+  /** The room. */
+  setBg(patch: Partial<RoomLayerConfig>): void
+  setMask(patch: Partial<MaskSettings>): void
+  setKey(patch: Partial<KeySettings>): void
   /** Choose a camera (null = the system default). */
   chooseDevice(device: CameraDevice | null): void
   refreshDevices(): void
@@ -56,12 +64,28 @@ export function useCamera(): CameraLink {
   }, [])
 
   const set = useCallback(
-    (patch: Partial<Omit<CameraConfig, 'layer'>>) => update((prev) => ({ ...prev, ...patch })),
+    (patch: Partial<Omit<CameraConfig, 'fg' | 'bg' | 'mask' | 'key'>>) =>
+      update((prev) => ({ ...prev, ...patch })),
     [update],
   )
-  const setLayer = useCallback(
+  const setFg = useCallback(
     (patch: Partial<CameraLayerConfig>) =>
-      update((prev) => ({ ...prev, layer: { ...prev.layer, ...patch } })),
+      update((prev) => ({ ...prev, fg: { ...prev.fg, ...patch } })),
+    [update],
+  )
+  const setBg = useCallback(
+    (patch: Partial<RoomLayerConfig>) =>
+      update((prev) => ({ ...prev, bg: { ...prev.bg, ...patch } })),
+    [update],
+  )
+  const setMask = useCallback(
+    (patch: Partial<MaskSettings>) =>
+      update((prev) => ({ ...prev, mask: { ...prev.mask, ...patch } })),
+    [update],
+  )
+  const setKey = useCallback(
+    (patch: Partial<KeySettings>) =>
+      update((prev) => ({ ...prev, key: { ...prev.key, ...patch } })),
     [update],
   )
   const chooseDevice = useCallback(
@@ -79,5 +103,17 @@ export function useCamera(): CameraLink {
     [update],
   )
 
-  return { config, status, devices, set, setLayer, chooseDevice, refreshDevices, load }
+  return {
+    config,
+    status,
+    devices,
+    set,
+    setFg,
+    setBg,
+    setMask,
+    setKey,
+    chooseDevice,
+    refreshDevices,
+    load,
+  }
 }

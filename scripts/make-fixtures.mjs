@@ -284,6 +284,33 @@ function makeKeying() {
   console.log(`Keying fixtures written to ${dir}`)
 }
 
+/**
+ * A fake camera for the Live Cam tests (committed, in fixtures/camera): a green screen with a
+ * red square standing in for the DJ, as Motion JPEG that Chromium plays as a camera
+ * (--use-file-for-fake-video-capture).
+ */
+function makeCamera() {
+  const dir = join(root, 'fixtures/camera')
+  rmSync(dir, { recursive: true, force: true })
+  mkdirSync(dir, { recursive: true })
+  run([
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=0x00ff00:s=320x180:r=30:d=0.5',
+    '-vf',
+    'drawbox=x=120:y=45:w=80:h=90:color=red:t=fill',
+    '-c:v',
+    'mjpeg',
+    '-q:v',
+    '2',
+    '-f',
+    'mjpeg',
+    join(dir, 'greenscreen.mjpeg'),
+  ])
+  console.log(`Camera fixtures written to ${dir}`)
+}
+
 /** 1080p clips for the Phase 5 four-layer performance check (gitignored, fixtures/perf). */
 function makePerf() {
   const dir = join(root, 'fixtures/perf')
@@ -346,4 +373,5 @@ else if (process.argv.includes('--perf')) makePerf()
 else {
   makeBasic()
   makeKeying()
+  makeCamera()
 }

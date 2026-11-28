@@ -16,6 +16,16 @@ extraResources:
     filter:
       - abletonlink.node
       - photodrop.node
+  # Live Cam: the person-segmentation runtime and model (served by mediaProtocol.ts).
+  - from: node_modules/@mediapipe/tasks-vision/wasm
+    to: vision
+    filter:
+      - vision_wasm_module_internal.js
+      - vision_wasm_module_internal.wasm
+  - from: resources/models
+    to: vision
+    filter:
+      - selfie_segmenter.tflite
 win:
   target:
     - target: nsis

@@ -1,6 +1,7 @@
 /** Effects, modulators and presets shared by control, output and tests (Phase 6). */
 
-import { LAYER_IDS, type LayerId } from './layers'
+import { LAYER_IDS, LAYER_NAMES, type LayerId } from './layers'
+import { CAMERA_LAYER_IDS, CAMERA_LAYER_NAMES, type CameraLayerId } from './camera'
 
 // ---- Effects ------------------------------------------------------------------
 
@@ -263,8 +264,14 @@ export interface FxChain {
   mods: Modulator[]
 }
 
-export const FX_SCOPES = [...LAYER_IDS, 'master'] as const
-export type FxScope = LayerId | 'master'
+export const FX_SCOPES = [...LAYER_IDS, ...CAMERA_LAYER_IDS, 'master'] as const
+export type FxScope = LayerId | CameraLayerId | 'master'
+
+export const SCOPE_NAMES: Record<FxScope, string> = {
+  ...LAYER_NAMES,
+  ...CAMERA_LAYER_NAMES,
+  master: 'Master',
+}
 
 export type FxConfig = Record<FxScope, FxChain>
 
@@ -459,8 +466,21 @@ export function isFxChain(v: unknown): v is FxChain {
   )
 }
 
+/** Chains that sets from before Live Cam don't have (filled in empty by `withAllScopes`). */
+const NEWER_SCOPES: readonly FxScope[] = CAMERA_LAYER_IDS
+
 export function isFxConfig(v: unknown): v is FxConfig {
-  return isObj(v) && FX_SCOPES.every((s) => isFxChain(v[s]))
+  return (
+    isObj(v) &&
+    FX_SCOPES.every((s) => isFxChain(v[s]) || (v[s] === undefined && NEWER_SCOPES.includes(s)))
+  )
+}
+
+/** A config with a chain for every scope (older sets lack the camera layers' chains). */
+export function withAllScopes(config: FxConfig): FxConfig {
+  const out = { ...config }
+  for (const s of FX_SCOPES) out[s] ??= { effects: [], mods: [] }
+  return out
 }
 
 /** A sensible starting min..max when a modulator is pointed at `target`. */

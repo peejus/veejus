@@ -6,6 +6,7 @@ import {
   defaultParams,
   emptyFxConfig,
   presetItems,
+  withAllScopes,
   type EffectInstance,
   type EffectType,
   type FxChain,
@@ -219,7 +220,8 @@ export function useFx(): FxLink {
     [edit],
   )
 
-  const load = useCallback((next: FxConfig) => {
+  const load = useCallback((loaded: FxConfig) => {
+    const next = withAllScopes(loaded)
     setConfig(next)
     bridge.sendToOutput({ type: 'setFx', config: next })
   }, [])

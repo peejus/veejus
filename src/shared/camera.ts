@@ -1,13 +1,21 @@
 /**
- * Live camera ("Live Cam"): a camera pointed at the DJ, drawn as a layer that mixes with the
- * clip layers. Shared by control (settings UI), output (capture + compositing) and tests.
+ * Live camera ("Live Cam"): a camera pointed at the DJ, mixed with the clip layers.
+ * Shared by control (settings UI), output (capture + compositing) and tests.
  *
- * Phase A draws the whole camera picture as one layer. Later phases split it into the DJ
- * (foreground) and the room (background), each with its own effects.
+ * The picture is split into two layers: **you** (the DJ, the foreground) and **the room**
+ * (the background). Each has its own place in the layer stack, its own mix and its own
+ * effects. The split comes from a person-segmentation model, or from a green / blue screen.
  */
 
-import { BLEND_MODES, type BlendMode, type LayerId } from './layers'
-import type { FitMode } from './protocol'
+import {
+  BLEND_MODES,
+  DEFAULT_KEY,
+  isKeySettings,
+  type BlendMode,
+  type KeySettings,
+  type LayerId,
+} from './layers'
+import type { FitMode, Rgb } from './protocol'
 
 export const CAMERA_RESOLUTIONS = ['480p', '720p', '1080p'] as const
 export type CameraResolution = (typeof CAMERA_RESOLUTIONS)[number]
@@ -29,7 +37,7 @@ export function resolutionSize(r: CameraResolution): { width: number; height: nu
   }
 }
 
-/** Where the camera sits in the layer stack. */
+/** Where a camera layer sits in the layer stack. */
 export const CAMERA_SLOTS = [
   'bottom',
   'aboveBackground',
@@ -47,8 +55,9 @@ export const CAMERA_SLOT_LABELS: Record<CameraSlot, string> = {
 }
 
 /**
- * The clip layer the camera draws right after, or null to draw before every clip layer.
- * The camera is drawn in the order: Background, Overlay A, Overlay B, Takeover.
+ * The clip layer a camera layer draws right after, or null to draw before every clip layer.
+ * Clip layers draw in the order: Background, Overlay A, Overlay B, Takeover. In the same slot,
+ * the room draws before you.
  */
 export function cameraDrawsAfter(slot: CameraSlot): LayerId | null {
   switch (slot) {
@@ -74,10 +83,77 @@ export const CAMERA_FIT_LABELS: Record<CameraFit, string> = {
   stretch: 'Stretch',
 }
 
+// ---- Separating you from the room ---------------------------------------------
+
+/** How the picture is split into you and the room. */
+export const SEPARATIONS = ['person', 'key', 'off'] as const
+export type Separation = (typeof SEPARATIONS)[number]
+export const SEPARATION_LABELS: Record<Separation, string> = {
+  person: 'Find me automatically',
+  key: 'Green / blue screen',
+  off: 'Off (the whole picture is the room)',
+}
+
+/** Shaping the person mask (separation 'person'). */
+export interface MaskSettings {
+  /** Confidence (0..1) at which a pixel counts as you; lower keeps more. */
+  threshold: number
+  /** Width of the soft edge around you (0 = hard edge). */
+  feather: number
+  /** Grow (+) or shrink (-) the cut-out around you. */
+  grow: number
+  /** Steadiness: how much each new mask is blended with the last (0 = none). */
+  smoothing: number
+}
+
+export const DEFAULT_MASK: MaskSettings = { threshold: 0.5, feather: 0.2, grow: 0, smoothing: 0.4 }
+
+export const MASK_RANGES: Record<keyof MaskSettings, { min: number; max: number; step: number }> = {
+  threshold: { min: 0.05, max: 0.95, step: 0.01 },
+  feather: { min: 0, max: 0.6, step: 0.01 },
+  grow: { min: -0.4, max: 0.4, step: 0.01 },
+  smoothing: { min: 0, max: 0.9, step: 0.05 },
+}
+
+/** The person mask's edges, in confidence: below `lo` is the room, above `hi` is you. */
+export function maskEdges(m: MaskSettings): { lo: number; hi: number } {
+  const center = Math.min(0.99, Math.max(0.01, m.threshold - m.grow))
+  const half = m.feather / 2
+  const lo = Math.max(0, center - half)
+  return { lo, hi: Math.max(lo + 1e-3, Math.min(1, center + half)) }
+}
+
+/** What fills the room layer. */
+export const ROOM_FILLS = ['camera', 'blur', 'color', 'none'] as const
+export type RoomFill = (typeof ROOM_FILLS)[number]
+export const ROOM_FILL_LABELS: Record<RoomFill, string> = {
+  camera: 'The room as it is',
+  blur: 'Blurred',
+  color: 'A solid color',
+  none: 'Nothing (show the layers below)',
+}
+
 export interface CameraLayerConfig {
   opacity: number
   blend: BlendMode
   muted: boolean
+  slot: CameraSlot
+}
+
+export interface RoomLayerConfig extends CameraLayerConfig {
+  fill: RoomFill
+  /** Fill color for 'color' (0..1 RGB). */
+  color: Rgb
+  /** Blur amount for 'blur' (0..1). */
+  blur: number
+}
+
+/** The two camera layers. They are also effect-chain scopes. */
+export const CAMERA_LAYER_IDS = ['camFg', 'camBg'] as const
+export type CameraLayerId = (typeof CAMERA_LAYER_IDS)[number]
+export const CAMERA_LAYER_NAMES: Record<CameraLayerId, string> = {
+  camFg: 'Cam: you',
+  camBg: 'Cam: room',
 }
 
 export interface CameraConfig {
@@ -91,8 +167,14 @@ export interface CameraConfig {
   /** Flip left-right, like a mirror (what a DJ facing the camera expects). */
   mirror: boolean
   fit: CameraFit
-  slot: CameraSlot
-  layer: CameraLayerConfig
+  separation: Separation
+  mask: MaskSettings
+  /** The key for separation 'key' (chroma or luma); what it keys out is the room. */
+  key: KeySettings
+  /** You, the DJ. */
+  fg: CameraLayerConfig
+  /** The room behind you; with separation off, the whole picture. */
+  bg: RoomLayerConfig
 }
 
 export const DEFAULT_CAMERA_CONFIG: CameraConfig = {
@@ -102,9 +184,24 @@ export const DEFAULT_CAMERA_CONFIG: CameraConfig = {
   resolution: '720p',
   mirror: true,
   fit: 'cover',
-  slot: 'aboveBackground',
-  layer: { opacity: 1, blend: 'normal', muted: false },
+  separation: 'person',
+  mask: DEFAULT_MASK,
+  key: { ...DEFAULT_KEY, mode: 'chroma' },
+  // You over the overlays (under a takeover), the room just above Background: Overlay A and B
+  // clips play between the room and you.
+  fg: { opacity: 1, blend: 'normal', muted: false, slot: 'aboveOverlayB' },
+  bg: {
+    opacity: 1,
+    blend: 'normal',
+    muted: false,
+    slot: 'aboveBackground',
+    fill: 'camera',
+    color: [0, 0, 0],
+    blur: 0.5,
+  },
 }
+
+// ---- Status -------------------------------------------------------------------
 
 export type CameraState = 'off' | 'starting' | 'running' | 'error'
 
@@ -117,6 +214,19 @@ export interface CameraStatus {
   height?: number
   /** Measured frames per second arriving from the camera. */
   fps?: number
+  error?: string
+  /** Finding you in the picture (separation 'person', camera on). */
+  separation?: SeparationStatus
+}
+
+export interface SeparationStatus {
+  state: 'loading' | 'running' | 'error'
+  /** Masks per second. */
+  fps?: number
+  /** Time per mask in the worker, ms. */
+  ms?: number
+  /** Where the model runs. */
+  delegate?: 'GPU' | 'CPU'
   error?: string
 }
 
@@ -148,13 +258,34 @@ const isBool = (v: unknown): v is boolean => typeof v === 'boolean'
 const isShortString = (v: unknown): v is string => typeof v === 'string' && v.length <= 512
 const isOptString = (v: unknown) => v === undefined || isShortString(v)
 const isOptNum = (v: unknown) => v === undefined || (isNum(v) && v >= 0)
+const isRgb01 = (v: unknown): v is Rgb =>
+  Array.isArray(v) && v.length === 3 && v.every((c) => inRange(c, 0, 1))
 
 export function isCameraLayerConfig(v: unknown): v is CameraLayerConfig {
   return (
     isObj(v) &&
     inRange(v.opacity, 0, 1) &&
     BLEND_MODES.includes(v.blend as BlendMode) &&
-    isBool(v.muted)
+    isBool(v.muted) &&
+    CAMERA_SLOTS.includes(v.slot as CameraSlot)
+  )
+}
+
+export function isRoomLayerConfig(v: unknown): v is RoomLayerConfig {
+  return (
+    isCameraLayerConfig(v) &&
+    ROOM_FILLS.includes((v as unknown as Obj).fill as RoomFill) &&
+    isRgb01((v as unknown as Obj).color) &&
+    inRange((v as unknown as Obj).blur, 0, 1)
+  )
+}
+
+export function isMaskSettings(v: unknown): v is MaskSettings {
+  return (
+    isObj(v) &&
+    (Object.keys(MASK_RANGES) as (keyof MaskSettings)[]).every((k) =>
+      inRange(v[k], MASK_RANGES[k].min, MASK_RANGES[k].max),
+    )
   )
 }
 
@@ -167,12 +298,44 @@ export function isCameraConfig(v: unknown): v is CameraConfig {
     CAMERA_RESOLUTIONS.includes(v.resolution as CameraResolution) &&
     isBool(v.mirror) &&
     CAMERA_FITS.includes(v.fit as CameraFit) &&
-    CAMERA_SLOTS.includes(v.slot as CameraSlot) &&
-    isCameraLayerConfig(v.layer)
+    SEPARATIONS.includes(v.separation as Separation) &&
+    isMaskSettings(v.mask) &&
+    isKeySettings(v.key) &&
+    isCameraLayerConfig(v.fg) &&
+    isRoomLayerConfig(v.bg)
   )
 }
 
+/**
+ * Camera settings from a set file, upgraded from older shapes, or null if damaged. Sets from
+ * before the you / room split (Live Cam phase A) had one camera layer: it becomes the room, with
+ * separation off, so the set looks the same as before.
+ */
+export function readCameraConfig(v: unknown): CameraConfig | null {
+  if (isCameraConfig(v)) return v
+  if (!isObj(v) || !isObj(v.layer) || v.fg !== undefined) return null
+  const { layer, slot, ...rest } = v
+  const upgraded = {
+    ...DEFAULT_CAMERA_CONFIG,
+    ...rest,
+    separation: 'off',
+    bg: { ...DEFAULT_CAMERA_CONFIG.bg, ...layer, slot },
+  }
+  return isCameraConfig(upgraded) ? upgraded : null
+}
+
 const CAMERA_STATES: readonly CameraState[] = ['off', 'starting', 'running', 'error']
+
+function isSeparationStatus(v: unknown): v is SeparationStatus {
+  return (
+    isObj(v) &&
+    (v.state === 'loading' || v.state === 'running' || v.state === 'error') &&
+    isOptNum(v.fps) &&
+    isOptNum(v.ms) &&
+    (v.delegate === undefined || v.delegate === 'GPU' || v.delegate === 'CPU') &&
+    isOptString(v.error)
+  )
+}
 
 export function isCameraStatus(v: unknown): v is CameraStatus {
   return (
@@ -182,7 +345,8 @@ export function isCameraStatus(v: unknown): v is CameraStatus {
     isOptNum(v.width) &&
     isOptNum(v.height) &&
     isOptNum(v.fps) &&
-    isOptString(v.error)
+    isOptString(v.error) &&
+    (v.separation === undefined || isSeparationStatus(v.separation))
   )
 }
 

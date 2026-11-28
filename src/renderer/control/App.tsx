@@ -549,7 +549,12 @@ export function App() {
         </main>
         {view === 'cam' && (
           <main className="main-area">
-            <LiveCamView cam={cam} />
+            <LiveCamView
+              cam={cam}
+              fx={fx}
+              fxOpen={context.kind === 'fx' ? context.scope : null}
+              onFx={toggleFx}
+            />
           </main>
         )}
 

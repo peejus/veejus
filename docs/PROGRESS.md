@@ -1947,3 +1947,45 @@ Asked for: the first phase of the live camera feature (plan in `docs/LIVE_CAMERA
 - Camera controls aren't MIDI-mappable yet (Phase D).
 - The camera can't be placed in a corner or resized like a pad clip; it fills the picture by its fit.
 - The mirror and macOS permission prompt were checked with the fake camera and on Windows only; a real Mac camera hasn't been tried on this machine.
+
+## Live Cam, Phase B: you and the room (2026-11-28)
+
+Asked for: Phase B of the Live Cam plan: separate the DJ from the background, and apply effects to each.
+
+### What was built
+
+- **You and the room.** The camera picture is now two layers, **you** and **the room**, each with opacity, blend, mute, its own **Position in the mix**, and its own **FX** chain: every existing effect and modulator, applied to that layer only. By default the room is above Background and you are above Overlay B, so Overlay A and B clips play between the room and you.
+- **Finding you automatically** (the default separation): a person-segmentation model (MediaPipe selfie segmenter) runs in a worker on each new camera frame, on the GPU (or the CPU if the GPU isn't available). The mask is smoothed over time and shaped by **Threshold**, **Soft edge**, **Grow / shrink** and **Steadiness**. The status line shows how often it finds you, how long each takes, and where it runs. The model and runtime ship with the app; nothing goes over the network.
+- **Green / blue screen** separation: the existing chroma key, with green, blue or a custom color, similarity, smoothness and spill. **Off** keeps the Phase A behaviour (the whole picture is the room).
+- **Room fill:** the room as it is (with a hole where you are), **Blurred** (adjustable), **A solid color**, or **Nothing** (you stand in front of whatever is below).
+- **Sets:** the new settings are saved. Sets saved with Phase A open with their camera layer as the room and separation off, so they look the same. Older effect settings without camera-layer chains still load.
+- **Packaging:** the model and the WASM runtime are bundled as `resources/vision` (electron-builder and `package-mac.mjs`). `@mediapipe/tasks-vision` is a dev dependency, since Vite bundles its JavaScript.
+
+### Files
+
+- New: `src/renderer/output/camera/segmenter.ts`, `segmenter.worker.ts`, `segmenterMessages.ts`, `resources/models/selfie_segmenter.tflite`, `fixtures/camera/greenscreen.mjpeg`.
+- Changed: `src/shared/camera.ts` (you / room config, mask settings, fills, upgrade of 1.1.0 settings), `src/shared/fx.ts` (`camFg` / `camBg` scopes, `SCOPE_NAMES`, `withAllScopes`), `src/shared/set.ts`, `src/shared/midi.ts`, `src/main/mediaProtocol.ts` (`veejus-media://vision/`), `src/renderer/output/stage.ts` (mask, key cut-out, fills, blur, mipmaps), `camera/cameraSource.ts`, `main.ts`, `src/renderer/control/LiveCamView.tsx`, `useCamera.ts`, `useFx.ts`, `FxPanel.tsx`, `App.tsx`, `control.css`, `electron.vite.config.mts` (ES module worker), `electron-builder.yml`, `scripts/package-mac.mjs`, `scripts/make-fixtures.mjs`.
+
+### Tests
+
+- Unit (`tests/unit/camera.test.ts`, now 15 tests): the you / room defaults and guards, mask edge shaping, upgrading Phase A camera settings, and effect configs without camera-layer chains.
+- End-to-end (`tests/e2e/livecam.spec.ts`, now 14 tests):
+  - With the fake test-pattern camera: the tab, on/off, the room as a layer, position in the mix, color, blur and no fill; the model loads, masks arrive at the camera rate at 256×144, both layers draw apart, the output stays above 50 fps; turning separation off stops the model; settings in sets.
+  - With a green-screen fake camera (`fixtures/camera/greenscreen.mjpeg`): you over the room and the hole where you are, color and no fill, a clip on Overlay A playing between the room and you, an effect on the room only, and its FX button.
+- `tests/e2e/packaged.spec.ts`: the packaged app now also starts the model from `resources/vision`.
+
+### Manual test script
+
+1. Live Cam → **Turn camera on**. **You and the room** shows _Finding you … times a second · on the GPU_.
+2. Set the room's fill to **A solid color**: you appear cut out over the color. Move your hands; adjust **Grow / shrink** and **Soft edge** until the edge looks right. If it flickers, raise **Steadiness**.
+3. Set the fill to **Nothing**, go to **Show** and play a clip on Background: you stand in front of it.
+4. Fire a pad on Overlay A: it plays between the room and you.
+5. Press **FX** on **The room**, add **Kaleidoscope** or **Feedback trails**: only the room changes. Press **FX** on **You** and add **RGB split**: only you change.
+6. With a green screen, choose **Green / blue screen** and compare.
+
+### Known limits
+
+- Person separation hasn't been tried with a real person on this machine. The tests use Chromium's fake cameras, which have no person in them; the model's output on real footage needs your check (step 2 above).
+- The mask is about one camera frame behind the picture, and its edge is a soft threshold of a 256-wide mask (no edge-aware upscaling yet). Fast movement can show a thin halo.
+- The room's blur also blurs you into it (it's the whole picture, blurred).
+- Camera controls still aren't MIDI-mappable (Phase D), and the watchdog doesn't yet lower the segmentation rate when frames drop.

@@ -24,7 +24,14 @@ import {
 } from '@shared/layers'
 import type { PadSource } from '@shared/pads'
 import { AUTO_PAD_ID, PHOTO_FX_TYPES, type AutoSource, type PhotoFxType } from '@shared/autoplay'
-import { FX_SCOPES, defaultParams, emptyFxConfig, type FxConfig, type FxScope } from '@shared/fx'
+import {
+  FX_SCOPES,
+  defaultParams,
+  emptyFxConfig,
+  withAllScopes,
+  type FxConfig,
+  type FxScope,
+} from '@shared/fx'
 import { resolveChain, type ModContext, type ResolvedChain } from '@core/modulation/modulation'
 import { HOP_SIZE } from '@core/audio/analyzer'
 import { BeatEngine } from '@core/beat/beatEngine'
@@ -37,8 +44,16 @@ import { Stage } from './stage'
 import { ExternalClock } from './externalClock'
 import { Watchdog } from '@core/watchdog'
 import { placeClip, type Transform } from '@core/placement'
-import { CAMERA_SLOT_LABELS, cameraDrawsAfter } from '@shared/camera'
+import {
+  CAMERA_SLOT_LABELS,
+  SEPARATION_LABELS,
+  cameraDrawsAfter,
+  maskEdges,
+  type CameraLayerId,
+} from '@shared/camera'
 import { CameraSource } from './camera/cameraSource'
+import { Segmenter } from './camera/segmenter'
+import type { CameraDraw, StageTexture } from './stage'
 
 const bridge = (window as unknown as { veejus: OutputBridge }).veejus
 
@@ -243,42 +258,130 @@ const audio = new AudioEngine({
 // ---- live camera ---------------------------------------------------------------
 
 const camera = new CameraSource(stage, {
-  onStatus: (status) => bridge.sendToControl({ type: 'cameraStatus', status }),
+  onStatus: (status) => {
+    // A camera (re)starting: the old mask doesn't fit the new picture.
+    if (status.state === 'starting') seg.reset()
+    bridge.sendToControl({ type: 'cameraStatus', status })
+  },
   onDevices: (devices) => bridge.sendToControl({ type: 'cameraDevices', devices }),
 })
-/** Where the camera was drawn on the last frame (tests and diagnostics). */
-let cameraTransform: Transform | null = null
-let cameraOpacityLast = 0
+// (The camera reports status only after it starts, so `seg` exists by then.)
+const seg = new Segmenter(stage, (s) => camera.setSeparation(s))
+let lastFedSeq = -1
 
-/** The camera layer's opacity this frame (0 = don't draw). Mixes like a clip layer. */
-function cameraOpacity(takeover: boolean): number {
+/** What each camera layer did on the last frame (tests and diagnostics). */
+interface CamLayerDebug {
+  part: CameraDraw['part'] | null
+  opacity: number
+  transform: Transform | null
+}
+const camDebug: Record<CameraLayerId, CamLayerDebug> = {
+  camFg: { part: null, opacity: 0, transform: null },
+  camBg: { part: null, opacity: 0, transform: null },
+}
+
+/** This frame's camera picture and person mask (null: the camera isn't showing anything). */
+let camFrame: { tex: StageTexture; mask: StageTexture | null } | null = null
+
+/** Run the segmenter while it's needed, and feed it new camera frames. */
+function updateSegmenter(now: number): void {
   const c = camera.currentConfig
-  if (!c.enabled || c.layer.muted) return 0
+  const want = c.enabled && c.separation === 'person' && camera.currentStatus.state === 'running'
+  if (want && !seg.running) seg.start()
+  else if (!want && seg.running) seg.stop()
+  if (!want) return
+  seg.smoothing = c.mask.smoothing
+  const frameSeq = camera.frameSeq
+  if (seg.feed(camera.element, frameSeq !== lastFedSeq, now)) lastFedSeq = frameSeq
+}
+
+function prepareCamera(): void {
+  camFrame = null
+  const c = camera.currentConfig
+  if (!c.enabled) return
+  const tex = camera.frameTexture(c.bg.fill === 'blur' && !c.bg.muted)
+  if (!tex) return
+  camFrame = { tex, mask: c.separation === 'person' ? seg.maskTexture() : null }
+}
+
+/** A camera layer's opacity this frame (0 = don't draw). It mixes like a clip layer. */
+function camLayerOpacity(id: CameraLayerId, takeover: boolean): number {
+  const c = camera.currentConfig
+  const l = id === 'camFg' ? c.fg : c.bg
+  if (!c.enabled || l.muted) return 0
   // Soloing a clip layer means "only that one".
-  if (LAYER_IDS.some((l) => layersConfig.layers[l].solo)) return 0
-  let a = clamp01(c.layer.opacity)
-  if (takeover && c.slot !== 'top') {
+  if (LAYER_IDS.some((x) => layersConfig.layers[x].solo)) return 0
+  let a = clamp01(l.opacity + (resolved?.[id].opacity ?? 0))
+  if (takeover && l.slot !== 'top') {
     if (layersConfig.takeoverMode === 'hide') return 0
     if (layersConfig.takeoverMode === 'dim') a *= 1 - layersConfig.takeoverDim
   }
   return a
 }
 
-function drawCamera(takeover: boolean): void {
-  cameraTransform = null
-  cameraOpacityLast = cameraOpacity(takeover)
-  const tex = camera.frameTexture()
-  if (!tex || cameraOpacityLast <= 0) return
+/** Mip level for the room blur: 0..1 is a gentle to a heavy blur. */
+const blurLod = (amount: number) => 1 + amount * 5
+
+function drawCameraLayer(id: CameraLayerId, takeover: boolean, fxBeat: number): void {
+  const dbg = camDebug[id]
+  dbg.part = null
+  dbg.transform = null
+  dbg.opacity = 0
+  const f = camFrame
+  if (!f) return
   const c = camera.currentConfig
+  const separated = c.separation === 'key' || (c.separation === 'person' && !!f.mask)
+  // Until the first mask arrives, the room is the whole picture and you aren't drawn apart.
+  if (id === 'camFg' && !separated) return
+  if (id === 'camBg' && c.bg.fill === 'none') return
+  const l = id === 'camFg' ? c.fg : c.bg
+  const opacity = camLayerOpacity(id, takeover)
+  if (opacity <= 0) return
   const { width, height } = stage.size
-  const t = placeClip(tex.width, tex.height, width, height, { ...DEFAULT_PLACEMENT, fit: c.fit })
-  cameraTransform = t
-  stage.drawLayer(tex, t, {
-    opacity: cameraOpacityLast,
-    blend: c.layer.blend,
-    key: null,
-    mirror: c.mirror,
+  const t = placeClip(f.tex.width, f.tex.height, width, height, {
+    ...DEFAULT_PLACEMENT,
+    fit: c.fit,
   })
+  const off = resolved?.[id]
+  if (off) {
+    const k = Math.max(0, 1 + off.scale)
+    t.w *= k
+    t.h *= k
+    t.rotation += (off.rotation * Math.PI) / 180
+    t.cx += off.x * width
+    t.cy += off.y * height
+  }
+  const part: CameraDraw['part'] = id === 'camFg' ? 'fg' : separated ? 'bg' : 'whole'
+  const fill = id === 'camBg' ? c.bg.fill : 'camera'
+  const edges = maskEdges(c.mask)
+  stage.drawLayer(f.tex, t, {
+    opacity,
+    blend: l.blend,
+    key: c.separation === 'key' && part !== 'whole' ? c.key : null,
+    mirror: c.mirror,
+    fx: { scope: id, effects: resolved?.[id].effects ?? [], beat: fxBeat },
+    camera: {
+      part,
+      mask: c.separation === 'person' ? (f.mask?.tex ?? null) : null,
+      maskLo: edges.lo,
+      maskHi: edges.hi,
+      fill: fill === 'blur' ? 'blur' : fill === 'color' ? 'color' : 'picture',
+      fillColor: c.bg.color,
+      blurLod: blurLod(c.bg.blur),
+    },
+  })
+  dbg.part = part
+  dbg.opacity = opacity
+  dbg.transform = t
+}
+
+/** Draw the camera layers whose slot is right after clip layer `after` (null = the bottom). */
+function drawCameraAt(after: LayerId | null, takeover: boolean, fxBeat: number): void {
+  const c = camera.currentConfig
+  if (!c.enabled) return
+  // In the same slot the room goes under you.
+  if (cameraDrawsAfter(c.bg.slot) === after) drawCameraLayer('camBg', takeover, fxBeat)
+  if (cameraDrawsAfter(c.fg.slot) === after) drawCameraLayer('camFg', takeover, fxBeat)
 }
 
 function sendBeatState(now = performance.now()): void {
@@ -437,7 +540,15 @@ function fxLiveValues(fx: Record<FxScope, ResolvedChain>): FxLiveValues {
     const values: Record<string, number> = {}
     for (const { target } of mods) {
       if (target === 'opacity') {
-        const base = scope === 'master' ? master.brightness : layersConfig.layers[scope].opacity
+        const cam = camera.currentConfig
+        const base =
+          scope === 'master'
+            ? master.brightness
+            : scope === 'camFg'
+              ? cam.fg.opacity
+              : scope === 'camBg'
+                ? cam.bg.opacity
+                : layersConfig.layers[scope].opacity
         values[target] = clamp01(base + r.opacity)
       } else if (target === 'scale' || target === 'rotation' || target === 'x' || target === 'y') {
         values[target] = r[target]
@@ -536,7 +647,7 @@ bridge.onControlMessage((msg) => {
       master = { ...msg.master }
       break
     case 'setFx':
-      fxConfig = structuredClone(msg.config)
+      fxConfig = withAllScopes(structuredClone(msg.config))
       break
     case 'setOutputOptions':
       stage.setOptions(msg.options)
@@ -638,12 +749,21 @@ function cameraOverlayText(): string {
   const st = camera.currentStatus
   if (st.state === 'off') return ''
   const c = camera.currentConfig
-  const what =
-    st.state === 'running'
-      ? `${st.label} ${st.width}x${st.height} @ ${st.fps ?? '?'} fps, ${CAMERA_SLOT_LABELS[c.slot].toLowerCase()}`
-      : `${st.state}${st.error ? `: ${st.error}` : ''}`
-  return `camera ${what}
-`
+  if (st.state !== 'running') return `camera ${st.state}${st.error ? `: ${st.error}` : ''}\n`
+  const sep = st.separation
+  const sepText =
+    c.separation !== 'person'
+      ? SEPARATION_LABELS[c.separation].toLowerCase()
+      : !sep
+        ? 'finding you: off'
+        : sep.state === 'running'
+          ? `finding you: ${sep.fps ?? 0}/s, ${sep.ms ?? '?'} ms (${sep.delegate})`
+          : `finding you: ${sep.state}${sep.error ? `: ${sep.error}` : ''}`
+  return (
+    `camera ${st.label} ${st.width}x${st.height} @ ${st.fps ?? '?'} fps\n` +
+    `       ${sepText}; room ${CAMERA_SLOT_LABELS[c.bg.slot].toLowerCase()}, ` +
+    `you ${CAMERA_SLOT_LABELS[c.fg.slot].toLowerCase()}\n`
+  )
 }
 
 function beatOverlayText(): string {
@@ -728,8 +848,9 @@ function frame(now: number): void {
   const takeover = takeoverActive()
   const pauseBelow = takeover && layersConfig.takeoverMode === 'pause'
   stage.beginFrame(background)
-  const cameraAfter = cameraDrawsAfter(camera.currentConfig.slot)
-  if (cameraAfter === null) drawCamera(takeover)
+  updateSegmenter(now)
+  prepareCamera()
+  drawCameraAt(null, takeover, fxBeat)
   for (const id of LAYER_IDS) {
     const layer = layers[id]
     layer.setPaused(pauseBelow && id !== 'takeover')
@@ -741,7 +862,7 @@ function frame(now: number): void {
       offset: fx[id],
       fx: { scope: id, effects: fx[id].effects, beat: fxBeat },
     })
-    if (cameraAfter === id) drawCamera(takeover)
+    drawCameraAt(id, takeover, fxBeat)
   }
   const m = fx.master
   stage.endFrame(
@@ -890,8 +1011,10 @@ function frame(now: number): void {
         status: camera.currentStatus,
         config: camera.currentConfig,
         size: camera.size,
-        transform: cameraTransform,
-        opacity: cameraOpacityLast,
+        layers: structuredClone(camDebug),
+        masks: seg.masksReceived,
+        maskSize: seg.lastMaskSize,
+        hasMask: !!camFrame?.mask,
       },
       current: cur
         ? {
