@@ -39,6 +39,11 @@ import {
   photosWaitNotice,
 } from './AutoPlay'
 import type { ImportResult } from '@shared/protocol'
+import { useCamera } from './useCamera'
+import { LiveCamView } from './LiveCamView'
+
+/** The two halves of the control window: the clip show, and the live camera. */
+type View = 'show' | 'cam'
 
 /** What the context panel (right column, under the beat strip) is showing. */
 type Context =
@@ -61,6 +66,8 @@ export function App() {
   const layers = useLayers()
   const fx = useFx()
   const auto = useAutoPlay()
+  const cam = useCamera()
+  const [view, setView] = useState<View>('show')
   useBlackoutShortcut(layers)
   const { setBackground, send } = link
   const [color, setColor] = useState('#000000')
@@ -304,6 +311,7 @@ export function App() {
       audio: { source: audio.status.source, settings: audio.settings },
       output: outputOptions,
       autoPlay: auto.settings,
+      camera: cam.config,
     },
     {
       pads: pads.load,
@@ -319,6 +327,7 @@ export function App() {
       },
       output: setOutputOptions,
       autoPlay: (s) => auto.load(s ?? { ...auto.settings, enabled: false }),
+      camera: cam.load,
     },
   )
   useEffect(() => {
@@ -370,6 +379,33 @@ export function App() {
     <div className="app">
       <header className="topbar">
         <h1>Veejus</h1>
+        <div className="segmented view-tabs" role="tablist" aria-label="Views">
+          <button
+            role="tab"
+            aria-selected={view === 'show'}
+            className={view === 'show' ? 'on' : ''}
+            onClick={() => setView('show')}
+          >
+            Show
+          </button>
+          <button
+            role="tab"
+            aria-selected={view === 'cam'}
+            className={view === 'cam' ? 'on' : ''}
+            data-testid="view-livecam"
+            title={cam.config.enabled ? 'Live camera (on)' : 'Live camera'}
+            onClick={() => setView('cam')}
+          >
+            Live Cam
+            {cam.config.enabled && (
+              <span
+                className={`cam-dot ${cam.status.state}`}
+                data-testid="cam-dot"
+                aria-label={`camera ${cam.status.state}`}
+              />
+            )}
+          </button>
+        </div>
         <SetMenu set={set} />
         <AutoPlayButton
           auto={auto}
@@ -463,7 +499,7 @@ export function App() {
       <RelinkDialog set={set} />
 
       <div className="workspace">
-        <main className="main-area">
+        <main className="main-area" hidden={view !== 'show'}>
           {library.clips.length === 0 && (
             <QuickStart onImport={importFor} onImportPaths={importPathsFor} />
           )}
@@ -511,6 +547,11 @@ export function App() {
             assigned={assigned}
           />
         </main>
+        {view === 'cam' && (
+          <main className="main-area">
+            <LiveCamView cam={cam} />
+          </main>
+        )}
 
         <aside className="right-column">
           <PreviewMonitor layers={layers} />

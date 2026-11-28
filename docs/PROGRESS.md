@@ -1908,3 +1908,42 @@ Some videos showed "Video has no picture track". They were HEVC (H.265). With th
 
 - The **Restart now** button isn't covered by a test, since the relaunched app would be outside Playwright's control.
 - Hardware decoding brings back the preload hitches measured in Phase 1 (1–3 frames per video preload), for all videos, not only HEVC.
+
+## Live Cam, Phase A: the camera as a layer (2026-11-28)
+
+Asked for: the first phase of the live camera feature (plan in `docs/LIVE_CAMERA_PLAN.md`): a camera pointed at the DJ, mixed with the clip layers, controlled from a separate Live Cam tab, working on Windows and macOS.
+
+### What was built
+
+- **Live Cam tab.** The top bar has a **Show | Live Cam** switch. Live Cam replaces the pads, mixer and library with the camera controls. The preview, tempo panel and context panel stay. A dot on the tab shows a running camera (green), a starting one (amber) or an error (red).
+- **Camera:** on/off, device (or the system default), resolution (480p, 720p, 1080p), mirror (on by default). The status line shows the camera's name, the size it actually delivers and the measured frame rate, or a plain-language error (permission off, with where to turn it on for each OS; camera busy; not found). A camera that disconnects shows an error, and Veejus tries again when a camera is plugged in.
+- **Camera in the mix:** opacity, blend mode, mute, fit (fill/crop, whole picture, stretch) and **Position in the mix**: under everything, above Background (the default), above Overlay A, above Overlay B, or on top. It dims or hides under a takeover like the layers below Takeover, and soloing a clip layer hides it. Master brightness, blackout and master effects apply to it.
+- **Permissions:** the output window may now capture video as well as audio (still only the output window). On macOS, Veejus asks for camera access, and the Mac app's Info.plist carries `NSCameraUsageDescription` (electron-builder and `package-mac.mjs`).
+- **Sets:** camera settings are saved (`camera`, optional, so older sets open). Opening a set never turns the camera on, and switching it on or off isn't an unsaved change.
+
+### Files
+
+- New: `src/shared/camera.ts`, `src/renderer/output/camera/cameraSource.ts`, `src/renderer/control/useCamera.ts`, `src/renderer/control/LiveCamView.tsx`, `docs/LIVE_CAMERA_PLAN.md`.
+- Changed: `src/shared/protocol.ts` (`setCamera`, `requestCameraDevices`, `cameraStatus`, `cameraDevices`), `src/shared/set.ts`, `src/main/index.ts` (permissions), `src/renderer/output/stage.ts` (mirror), `src/renderer/output/main.ts` (drawing the camera at its slot, overlay line, test hook), `src/renderer/control/App.tsx`, `useSet.ts`, `control.css`, `electron-builder.yml`, `scripts/package-mac.mjs`.
+
+### Tests
+
+- Unit (`tests/unit/camera.test.ts`, 12 tests): defaults, slot order, resolutions, guards for settings, status and device lists, choosing a camera by id, then by name, then the default, the new messages, and camera settings in sets (older sets open, damaged ones are reported, on/off isn't a change).
+- End-to-end (`tests/e2e/livecam.spec.ts`, 6 tests, with Chromium's fake camera): the tab and the camera starting off; turning it on draws it full-screen over the background; mute and opacity; Position in the mix puts a clip over or under it; settings saved in the set but never as on; turning it off clears the layer.
+- `tests/e2e/padKeys.spec.ts`: its bank-tab locators are now exact, since "Live Cam" also matches the bank tab named "A".
+
+### Manual test script
+
+1. Click **Live Cam**, then **Turn camera on**. Allow camera access if the OS asks (on a Mac: the first time only). The status shows your camera and its frame rate. The preview shows you, mirrored.
+2. Pick another camera and another resolution: the camera reopens, and the status shows the new size.
+3. Go to **Show** and play a clip on Background: the camera covers it. Back in Live Cam, set **Position in the mix** to **Under everything**: the clip covers the camera. Try opacity 50% or **Screen** blend with the camera above the clip.
+4. Fire a Takeover pad with "Others: dim": the camera dims too, unless it's **On top of everything**.
+5. Save the set, quit, start again: the camera settings are back, and the camera is off.
+6. Unplug a USB camera while it's on: the status shows _Camera disconnected_. Plug it back in: it comes back.
+
+### Known limits
+
+- The whole camera picture is one layer: you aren't separated from the room yet (Phase B), and effects can't be applied to the camera alone yet, only through the master chain.
+- Camera controls aren't MIDI-mappable yet (Phase D).
+- The camera can't be placed in a corner or resized like a pad clip; it fills the picture by its fit.
+- The mirror and macOS permission prompt were checked with the fake camera and on Windows only; a real Mac camera hasn't been tried on this machine.

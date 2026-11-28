@@ -128,6 +128,22 @@
   - **Blending:** all blending happens in `LAYER_FS` against the copy, so blend modes don't depend on fixed-function GL blending.
   - **Textures:** clip textures are premultiplied (video via the upload flag, images via premultiplied ImageBitmaps).
 
+## Live camera (Live Cam)
+
+```
+ control: useCamera (CameraConfig, owned here) ──setCamera / requestCameraDevices──▶ output
+          LiveCamView (the Live Cam tab)      ◀──cameraStatus / cameraDevices────────
+ output:  CameraSource: getUserMedia ─▶ <video> ─▶ requestVideoFrameCallback marks a new frame
+ frame:   for each clip layer (and before the first): if the camera's slot is here,
+              CameraSource.frameTexture() (upload only when new) ─▶ placeClip(fit) ─▶ Stage.drawLayer(mirror)
+```
+
+- **`src/shared/camera.ts`:** `CameraConfig` (on/off, device id + name, resolution, mirror, fit, slot, layer mix), `CameraStatus`, guards, and `pickCamera` (saved id, else same name, else the default).
+- **Capture is in the output window**, like audio, so frames never cross processes. Main allows `media` with audio and/or video for the output window only, and asks macOS for camera access.
+- **Mixing:** the camera is drawn like a clip layer, at the place its slot gives (`cameraDrawsAfter`). It follows takeover dim/hide when it's below Takeover, and clip-layer solo hides it. The layer shader's `uFlipH` mirrors it.
+- **Sets** keep `camera` (optional) with `enabled: false`: opening a set never turns a camera on.
+- The plan for separating the DJ from the background is in `docs/LIVE_CAMERA_PLAN.md`.
+
 ## Sets, persistence and recovery
 
 ```

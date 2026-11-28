@@ -12,6 +12,14 @@ import { isAutoPlaySettings, type AutoPlaySettings } from './autoplay'
 import { isOutputOptions, type OutputOptions } from './output'
 import { checkSet, type SetClip, type VeejusSet } from './set'
 import {
+  isCameraConfig,
+  isCameraDeviceList,
+  isCameraStatus,
+  type CameraConfig,
+  type CameraDevice,
+  type CameraStatus,
+} from './camera'
+import {
   isAnalysisSettings,
   isAudioDeviceList,
   isAudioMeters,
@@ -169,6 +177,9 @@ export type ControlToOutput =
   | { type: 'setFx'; config: FxConfig }
   /** Step through the library on the beat (or stop doing so). */
   | { type: 'setAutoPlay'; settings: AutoPlaySettings }
+  /** Live camera: capture settings and the camera layer's mix. */
+  | { type: 'setCamera'; config: CameraConfig }
+  | { type: 'requestCameraDevices' }
 
 export interface FrameStatsSnapshot {
   fps: number
@@ -231,6 +242,8 @@ export type OutputToControl =
   | { type: 'health'; health: OutputHealth }
   /** Stop all (or stopping its layer) switched auto-play off. */
   | { type: 'autoPlayStopped' }
+  | { type: 'cameraStatus'; status: CameraStatus }
+  | { type: 'cameraDevices'; devices: CameraDevice[] }
 
 export interface OutputHealth {
   /** Graceful-degradation level, 0 (normal) .. 3 (see core/watchdog). */
@@ -429,7 +442,10 @@ export function isControlToOutput(v: unknown): v is ControlToOutput {
     case 'stopClip':
     case 'requestStatus':
     case 'requestAudioDevices':
+    case 'requestCameraDevices':
       return true
+    case 'setCamera':
+      return isCameraConfig(v.config)
     case 'setAudioSource':
       return v.source === null || isAudioSource(v.source)
     case 'setAnalysisSettings':
@@ -520,6 +536,10 @@ export function isOutputToControl(v: unknown): v is OutputToControl {
       return isTriggerState(v.state)
     case 'autoPlayStopped':
       return true
+    case 'cameraStatus':
+      return isCameraStatus(v.status)
+    case 'cameraDevices':
+      return isCameraDeviceList(v.devices)
     case 'previewFrame':
       return (
         isFiniteNum(v.width) &&

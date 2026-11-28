@@ -3,6 +3,7 @@ import { DEFAULT_BEAT_SETTINGS, type BeatCommand, type BeatSettings } from '@sha
 import type { AnalysisSettings, AudioSource } from '@shared/audio'
 import type { FxConfig } from '@shared/fx'
 import type { AutoPlaySettings } from '@shared/autoplay'
+import type { CameraConfig } from '@shared/camera'
 import type { LayersConfig, MasterSettings } from '@shared/layers'
 import type { MidiSettings } from '@shared/midi'
 import type { OutputOptions } from '@shared/output'
@@ -35,6 +36,7 @@ export interface SetSources {
   audio: { source: AudioSource | null; settings: AnalysisSettings }
   output: OutputOptions
   autoPlay: AutoPlaySettings
+  camera: CameraConfig
 }
 
 export interface SetApply {
@@ -49,6 +51,8 @@ export interface SetApply {
   output(o: OutputOptions): void
   /** Sets saved before auto-play existed have none: it is switched off. */
   autoPlay(s: AutoPlaySettings | null): void
+  /** Sets saved before Live Cam existed have none: the defaults. Never switches it on. */
+  camera(c: CameraConfig | null): void
 }
 
 export interface SetLink {
@@ -98,6 +102,8 @@ export function buildSet(src: SetSources): VeejusSet {
     audio: src.audio,
     output: src.output,
     autoPlay: src.autoPlay,
+    // The camera's on/off isn't part of the show: opening a set never turns a camera on.
+    camera: { ...src.camera, enabled: false },
   }
 }
 
@@ -166,6 +172,7 @@ export function useSet(src: SetSources, apply: SetApply): SetLink {
     a.audio(s.audio.source, s.audio.settings)
     a.output(s.output)
     a.autoPlay(s.autoPlay ?? null)
+    a.camera(s.camera ?? null)
     setPath(r.path)
     setMissing(r.missing)
   }, [])

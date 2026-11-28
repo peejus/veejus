@@ -73,6 +73,7 @@ function patchInfoPlist(xml) {
     CFBundleVersion: pkg.version,
     LSApplicationCategoryType: 'public.app-category.entertainment',
     NSMicrophoneUsageDescription: 'Veejus listens to your audio input to find the beat.',
+    NSCameraUsageDescription: 'Veejus shows your camera on the output as the Live Cam layer.',
     NSLocalNetworkUsageDescription:
       'Veejus uses the local network to sync tempo with Ableton Link.',
     NSBonjourServices: ['_ableton-link._udp'],

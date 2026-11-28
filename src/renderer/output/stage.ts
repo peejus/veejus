@@ -29,6 +29,7 @@ uniform vec2 uSize;           // px
 uniform float uRotation;      // radians, clockwise on screen
 uniform vec2 uTarget;         // px
 uniform bool uFlipV;          // source is a GL render target (row 0 at the bottom)
+uniform bool uFlipH;          // mirror left-right (the live camera)
 out vec2 vUv;
 void main() {
   vec2 local = (aCorner - 0.5) * uSize;
@@ -36,7 +37,9 @@ void main() {
   vec2 px = uCenter + vec2(local.x * c - local.y * s, local.x * s + local.y * c);
   vec2 clip = px / uTarget * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
-  vUv = uFlipV ? vec2(aCorner.x, 1.0 - aCorner.y) : aCorner; // clip row 0 is the top
+  vec2 uv = uFlipV ? vec2(aCorner.x, 1.0 - aCorner.y) : aCorner; // clip row 0 is the top
+  if (uFlipH) uv.x = 1.0 - uv.x;
+  vUv = uv;
 }`
 
 const LAYER_FS = `#version 300 es
@@ -156,6 +159,8 @@ export interface LayerDraw {
   key: KeySettings | null
   /** Effects for this layer; omitted or empty draws the clip directly. */
   fx?: FxPass | null
+  /** Flip the picture left-right inside its rectangle (the live camera's mirror). */
+  mirror?: boolean
 }
 
 interface Target {
@@ -250,6 +255,7 @@ export class Stage {
       'uSoftness',
       'uInvert',
       'uFlipV',
+      'uFlipH',
       'uIsolated',
     ])
     this.masterU = locate(this.masterProgram, [
@@ -418,8 +424,9 @@ export class Stage {
     if (!gl || this.lost || !this.accum || !this.dst || t.w <= 0 || t.h <= 0 || draw.opacity <= 0)
       return
     const active = draw.fx ? draw.fx.effects.filter(effectIsActive) : []
+    const mirror = !!draw.mirror
     if (active.length === 0) {
-      this.composite(texture.tex, t, draw.opacity, draw.blend, draw.key, false)
+      this.composite(texture.tex, t, draw.opacity, draw.blend, draw.key, false, mirror)
       return
     }
     // Draw the keyed clip alone onto a transparent full-size image, run the chain over it,
@@ -430,7 +437,7 @@ export class Stage {
     gl.viewport(0, 0, width, height)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
-    this.quad(texture.tex, t, 1, 'normal', draw.key, false, true)
+    this.quad(texture.tex, t, 1, 'normal', draw.key, false, true, mirror)
     const out = this.runChain(fxA, active, draw.fx!.scope, draw.fx!.beat)
     const full: Transform = { cx: width / 2, cy: height / 2, w: width, h: height, rotation: 0 }
     this.composite(out.tex, full, draw.opacity, draw.blend, null, true)
@@ -529,6 +536,7 @@ export class Stage {
     blend: BlendMode,
     key: KeySettings | null,
     flipV: boolean,
+    flipH = false,
   ): void {
     const gl = this.gl!
     const { width, height } = this.accum!
@@ -537,7 +545,7 @@ export class Stage {
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.accum!.fb)
     gl.viewport(0, 0, width, height)
-    this.quad(tex, t, opacity, blend, key, flipV, false)
+    this.quad(tex, t, opacity, blend, key, flipV, false, flipH)
   }
 
   /** Draw a transformed quad with the layer shader into the bound framebuffer. */
@@ -549,6 +557,7 @@ export class Stage {
     k: KeySettings | null,
     flipV: boolean,
     isolated: boolean,
+    flipH = false,
   ): void {
     const gl = this.gl!
     const { width, height } = this.accum!
@@ -569,6 +578,7 @@ export class Stage {
     gl.uniform1f(u.uOpacity!, Math.min(1, Math.max(0, opacity)))
     gl.uniform1i(u.uBlend!, BLEND_INDEX[blend])
     gl.uniform1i(u.uFlipV!, flipV ? 1 : 0)
+    gl.uniform1i(u.uFlipH!, flipH ? 1 : 0)
     gl.uniform1i(u.uIsolated!, isolated ? 1 : 0)
     gl.uniform1i(u.uKeyMode!, !k || k.mode === 'none' ? 0 : k.mode === 'chroma' ? 1 : 2)
     if (k) {

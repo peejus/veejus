@@ -134,6 +134,11 @@ The stress test is skipped until `npm run fixtures:stress` has been run once.
   - Link shares tempo and bars with Ableton Live, Traktor, Rekordbox, Serato and other Link apps on the network.
   - Link needs the optional module: run `npm run build:link` once. Windows may ask to allow Veejus on the network the first time.
 - **Audio input** (⚙ Setup → Audio, or click the Audio pill): pick your mixer or audio-interface input, **System audio** (whatever this PC is playing), or the silent built-in **Test beat**. Watch the level meter, band bars and spectrum, and the **Kick** and **Snare / hat** lamps. Set **Input gain** so the level sits mostly green without lighting CLIP. **Analysis settings** has sensitivities, envelope times, crossovers and band gains. Veejus never plays audio itself.
+- **Live Cam** (the **Live Cam** tab next to **Show** in the top bar): point a camera at yourself and mix it into the show.
+  - **Camera:** turn it on, pick the camera (any webcam, capture card, or phone or OBS virtual camera), the resolution, and **Mirror**. The status line shows the camera, its size and frame rate, or what's wrong. The first time, Windows or macOS asks to allow camera access.
+  - **Camera in the mix:** opacity, blend, mute (**M**), fit, and **Position in the mix** (under everything, above Background, above Overlay A or B, or on top). Clips on layers above the camera play over you.
+  - Pads, auto-play and shortcuts keep working while the tab is open. Sets save the camera settings, but opening a set never turns the camera on.
+  - Coming next: separating you from the room, with effects for each (see `docs/LIVE_CAMERA_PLAN.md`).
 - **Output window** (⚙ Setup → Output, or click the Output pill): what the audience sees. Pick the display and go fullscreen there. **Picture** sets the shape (fill, 16:9, 4:3, 1:1, or 9:16 for vertical screens, with black bars) and the render resolution (native, 1080p, 720p). For streaming, capture the output window in OBS (see `docs/STREAMING_PLAN.md`). Closing it only hides it ("Show output" brings it back). In the output window, **Esc** exits fullscreen and **F11** toggles it.
 
 ### Video decoding

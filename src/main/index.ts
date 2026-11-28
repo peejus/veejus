@@ -482,7 +482,8 @@ const OUTPUT_REQUESTS = new Set<MainRequest['type']>([
 ])
 
 /**
- * Media permissions: only the output window may capture, and only audio. System-audio
+ * Media permissions: only the output window may capture: audio (beat detection) and video (the
+ * Live Cam layer). System-audio
  * loopback (Windows only; Electron has no macOS loopback) arrives through getDisplayMedia; main answers with the primary screen
  * plus loopback audio, and the output discards the video track.
  */
@@ -505,13 +506,13 @@ function registerMediaPermissions(): void {
     }
     if (permission === 'media' && isOutput(wc)) {
       const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
-      if (!types.every((t) => t === 'audio')) {
+      if (!types.every((t) => t === 'audio' || t === 'video')) {
         callback(false)
       } else if (process.platform === 'darwin') {
-        // macOS asks the user once for microphone access (Info.plist carries the reason).
-        systemPreferences
-          .askForMediaAccess('microphone')
-          .then(callback)
+        // macOS asks the user once per device kind (Info.plist carries the reasons).
+        const kinds = [...new Set(types.map((t) => (t === 'audio' ? 'microphone' : 'camera')))]
+        Promise.all(kinds.map((k) => systemPreferences.askForMediaAccess(k)))
+          .then((granted) => callback(granted.every(Boolean)))
           .catch(() => callback(false))
       } else {
         callback(true)

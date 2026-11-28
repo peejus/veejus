@@ -15,6 +15,7 @@ import { BAND_NAMES } from '@shared/audio'
 import {
   DEFAULT_LAYERS_CONFIG,
   DEFAULT_MASTER,
+  DEFAULT_PLACEMENT,
   LAYER_IDS,
   LAYER_NAMES,
   type LayerId,
@@ -35,6 +36,9 @@ import { MediaManager } from './media/mediaManager'
 import { Stage } from './stage'
 import { ExternalClock } from './externalClock'
 import { Watchdog } from '@core/watchdog'
+import { placeClip, type Transform } from '@core/placement'
+import { CAMERA_SLOT_LABELS, cameraDrawsAfter } from '@shared/camera'
+import { CameraSource } from './camera/cameraSource'
 
 const bridge = (window as unknown as { veejus: OutputBridge }).veejus
 
@@ -235,6 +239,47 @@ const audio = new AudioEngine({
   },
   onDevices: (devices) => bridge.sendToControl({ type: 'audioDevices', devices }),
 })
+
+// ---- live camera ---------------------------------------------------------------
+
+const camera = new CameraSource(stage, {
+  onStatus: (status) => bridge.sendToControl({ type: 'cameraStatus', status }),
+  onDevices: (devices) => bridge.sendToControl({ type: 'cameraDevices', devices }),
+})
+/** Where the camera was drawn on the last frame (tests and diagnostics). */
+let cameraTransform: Transform | null = null
+let cameraOpacityLast = 0
+
+/** The camera layer's opacity this frame (0 = don't draw). Mixes like a clip layer. */
+function cameraOpacity(takeover: boolean): number {
+  const c = camera.currentConfig
+  if (!c.enabled || c.layer.muted) return 0
+  // Soloing a clip layer means "only that one".
+  if (LAYER_IDS.some((l) => layersConfig.layers[l].solo)) return 0
+  let a = clamp01(c.layer.opacity)
+  if (takeover && c.slot !== 'top') {
+    if (layersConfig.takeoverMode === 'hide') return 0
+    if (layersConfig.takeoverMode === 'dim') a *= 1 - layersConfig.takeoverDim
+  }
+  return a
+}
+
+function drawCamera(takeover: boolean): void {
+  cameraTransform = null
+  cameraOpacityLast = cameraOpacity(takeover)
+  const tex = camera.frameTexture()
+  if (!tex || cameraOpacityLast <= 0) return
+  const c = camera.currentConfig
+  const { width, height } = stage.size
+  const t = placeClip(tex.width, tex.height, width, height, { ...DEFAULT_PLACEMENT, fit: c.fit })
+  cameraTransform = t
+  stage.drawLayer(tex, t, {
+    opacity: cameraOpacityLast,
+    blend: c.layer.blend,
+    key: null,
+    mirror: c.mirror,
+  })
+}
 
 function sendBeatState(now = performance.now()): void {
   bridge.sendToControl({ type: 'beatState', state: beat.state(now) })
@@ -506,6 +551,7 @@ bridge.onControlMessage((msg) => {
       const cur = layers[PREVIEW_LAYER].current
       if (cur?.started) bridge.sendToControl({ type: 'clipStarted', id: cur.id, waitFrames: 0 })
       bridge.sendToControl({ type: 'audioStatus', status: audio.currentStatus })
+      bridge.sendToControl({ type: 'cameraStatus', status: camera.currentStatus })
       sendBeatState()
       sendTriggerState()
       sendLayerState(true)
@@ -532,6 +578,12 @@ bridge.onControlMessage((msg) => {
       break
     case 'requestAudioDevices':
       void audio.listDevices()
+      break
+    case 'setCamera':
+      camera.setConfig(msg.config)
+      break
+    case 'requestCameraDevices':
+      void camera.listDevices()
       break
   }
 })
@@ -572,6 +624,7 @@ function updateOverlay(): void {
     `size   ${width}x${height}\n` +
     `bg     ${rgbToHex(background)}  master ${Math.round(master.brightness * 100)}%${master.blackout ? ' BLACKOUT' : ''}\n` +
     `layers\n${layerLines}\n` +
+    cameraOverlayText() +
     `fx     ${stage.passesLastFrame} effect passes, ${stage.historyCount} trail buffers\n` +
     `media  ${m.readyClips} ready, ${m.loadingClips} loading\n` +
     `       images ${(m.imageBytes / MB).toFixed(0)}/${(m.imageBudgetBytes / MB).toFixed(0)} MB, ` +
@@ -579,6 +632,18 @@ function updateOverlay(): void {
     audioOverlayText() +
     '\n' +
     beatOverlayText()
+}
+
+function cameraOverlayText(): string {
+  const st = camera.currentStatus
+  if (st.state === 'off') return ''
+  const c = camera.currentConfig
+  const what =
+    st.state === 'running'
+      ? `${st.label} ${st.width}x${st.height} @ ${st.fps ?? '?'} fps, ${CAMERA_SLOT_LABELS[c.slot].toLowerCase()}`
+      : `${st.state}${st.error ? `: ${st.error}` : ''}`
+  return `camera ${what}
+`
 }
 
 function beatOverlayText(): string {
@@ -621,10 +686,14 @@ function applyDegradeLevel(level: number): void {
 
 function health(): OutputHealth {
   // Render targets dominate GPU memory; clip textures add one frame per layer.
-  const clipBytes = LAYER_IDS.reduce((n, id) => {
-    const c = layers[id].current?.clip
-    return n + (c ? c.width * c.height * 4 : 0)
-  }, 0)
+  const cam = camera.size
+  const clipBytes = LAYER_IDS.reduce(
+    (n, id) => {
+      const c = layers[id].current?.clip
+      return n + (c ? c.width * c.height * 4 : 0)
+    },
+    cam.width * cam.height * 4,
+  )
   return {
     level: watchdog.level,
     gpuMB: Math.round((stage.targetBytes + clipBytes) / (1024 * 1024)),
@@ -659,6 +728,8 @@ function frame(now: number): void {
   const takeover = takeoverActive()
   const pauseBelow = takeover && layersConfig.takeoverMode === 'pause'
   stage.beginFrame(background)
+  const cameraAfter = cameraDrawsAfter(camera.currentConfig.slot)
+  if (cameraAfter === null) drawCamera(takeover)
   for (const id of LAYER_IDS) {
     const layer = layers[id]
     layer.setPaused(pauseBelow && id !== 'takeover')
@@ -670,6 +741,7 @@ function frame(now: number): void {
       offset: fx[id],
       fx: { scope: id, effects: fx[id].effects, beat: fxBeat },
     })
+    if (cameraAfter === id) drawCamera(takeover)
   }
   const m = fx.master
   stage.endFrame(
@@ -814,6 +886,13 @@ function frame(now: number): void {
         barOffset: beat.clock.barOffsetBeats,
       },
       takeoverActive: takeover,
+      camera: {
+        status: camera.currentStatus,
+        config: camera.currentConfig,
+        size: camera.size,
+        transform: cameraTransform,
+        opacity: cameraOpacityLast,
+      },
       current: cur
         ? {
             id: cur.id,
