@@ -1,6 +1,6 @@
 {
   "name": "veejus",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Beat-synced VJ app for firing silly clips and GIFs on the drop",
   "main": "./out/main/index.js",
   "engines": {

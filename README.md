@@ -34,28 +34,28 @@ On a Mac, double-click **`Start-Veejus.command`** instead (same behaviour; `./St
 
 ## Commands
 
-| Command                     | What it does                                                                                  |
-| --------------------------- | --------------------------------------------------------------------------------------------- |
-| `npm run dev`               | Start the app with hot reload (control window + output window)                                |
-| `npm run build`             | Production build into `out/`                                                                  |
-| `npm run preview`           | Run the production build                                                                      |
-| `npm test`                  | Unit tests (Vitest), then build + end-to-end tests (Playwright)                               |
-| `npm run test:unit`         | Unit tests only                                                                               |
-| `npm run test:e2e`          | Build, then end-to-end tests that launch the real app                                         |
-| `npm run typecheck`         | TypeScript checks for main/preload and renderer code                                          |
-| `npm run lint`              | ESLint                                                                                        |
-| `npm run format`            | Prettier                                                                                      |
-| `npm run fixtures`          | Regenerate the small committed test media in `fixtures/media`                                 |
-| `npm run fixtures:stress`   | Generate 50 clips in `fixtures/stress` for the stress test                                    |
-| `npm run fixtures:perf`     | Generate 1080p clips in `fixtures/perf` for the 4-layer performance test                      |
-| `npm run fixtures:audio`    | Write synthetic drum patterns + ground truth to `fixtures/audio`                              |
-| `npm run analyze -- <file>` | Run onset detection and beat tracking over an audio file (WAV, or MP3/FLAC/... via ffmpeg)    |
-| `npm run build:link`        | Build the optional Ableton Link module into `native/` (needs Visual Studio C++ Build Tools)   |
-| `npm run build:photodrop`   | On a Mac: build the optional helper that imports videos dragged in from the Photos app        |
-| `npm run dist`              | Build the Windows installer into `dist/` (unsigned; see Installing below)                     |
-| `npm run dist:mac`          | On a Mac: build a `.dmg` and `.zip` for that Mac into `dist/`                                 |
-| `npm run dist:mac-zip`      | On any OS: build macOS zips for Apple silicon and Intel into `dist/` (see Installing (macOS)) |
-| `npm run soak`              | The 60-minute soak test (memory, frame rate, crashes); `-- --minutes 5` for a short run       |
+| Command                     | What it does                                                                                     |
+| --------------------------- | ------------------------------------------------------------------------------------------------ |
+| `npm run dev`               | Start the app with hot reload (control window + output window)                                   |
+| `npm run build`             | Production build into `out/`                                                                     |
+| `npm run preview`           | Run the production build                                                                         |
+| `npm test`                  | Unit tests (Vitest), then build + end-to-end tests (Playwright)                                  |
+| `npm run test:unit`         | Unit tests only                                                                                  |
+| `npm run test:e2e`          | Build, then end-to-end tests that launch the real app                                            |
+| `npm run typecheck`         | TypeScript checks for main/preload and renderer code                                             |
+| `npm run lint`              | ESLint                                                                                           |
+| `npm run format`            | Prettier                                                                                         |
+| `npm run fixtures`          | Regenerate the small committed test media in `fixtures/media`                                    |
+| `npm run fixtures:stress`   | Generate 50 clips in `fixtures/stress` for the stress test                                       |
+| `npm run fixtures:perf`     | Generate 1080p clips in `fixtures/perf` for the 4-layer performance test                         |
+| `npm run fixtures:audio`    | Write synthetic drum patterns + ground truth to `fixtures/audio`                                 |
+| `npm run analyze -- <file>` | Run onset detection and beat tracking over an audio file (WAV, or MP3/FLAC/... via ffmpeg)       |
+| `npm run build:link`        | Build the optional Ableton Link module into `native/` (needs Visual Studio C++ Build Tools)      |
+| `npm run build:photodrop`   | On a Mac: build the optional helper that imports videos and edited photos dragged in from Photos |
+| `npm run dist`              | Build the Windows installer into `dist/` (unsigned; see Installing below)                        |
+| `npm run dist:mac`          | On a Mac: build a `.dmg` and `.zip` for that Mac into `dist/`                                    |
+| `npm run dist:mac-zip`      | On any OS: build macOS zips for Apple silicon and Intel into `dist/` (see Installing (macOS))    |
+| `npm run soak`              | The 60-minute soak test (memory, frame rate, crashes); `-- --minutes 5` for a short run          |
 
 The stress test is skipped until `npm run fixtures:stress` has been run once.
 
@@ -181,7 +181,7 @@ For the `.dmg` built on a Mac, drag Veejus to Applications and right-click it �
 - **Permissions:** the first time you pick an audio input, macOS asks to let Veejus use the microphone; Ableton Link may ask for local network access. Change these later in System Settings → Privacy & Security.
 - **System audio:** macOS has no built-in way for apps to capture what the Mac is playing, so the **System audio** source is Windows-only. Install a virtual audio device such as [BlackHole](https://existential.audio/blackhole/), send your music to it (Audio MIDI Setup → multi-output device), and pick BlackHole as the audio input.
 - **Keys:** ⌘ replaces Ctrl (⌘S, ⌘O, ⌘⇧S). In the output window **⌃⌘F** toggles fullscreen (F11 shows the desktop on a Mac). On a laptop keyboard the bank keys are **fn + F1–F4**.
-- **Videos from the Photos app:** drag a video from Photos onto the library and Veejus asks Photos for the video itself (downloading it from iCloud if needed) and keeps a copy in `~/Movies/Veejus/From Photos`. Without the Photos drop helper (`npm run build:photodrop`; not in the zips built on Windows), Photos only hands over a preview frame, so the video arrives as a still: drag it to the Desktop first and drop that file instead.
+- **Videos and edited photos from the Photos app:** drag a video from Photos onto the library and Veejus asks Photos for the video itself (downloading it from iCloud if needed) and keeps a copy in `~/Movies/Veejus/From Photos`. An edited (for example cropped) photo comes in the same way, as a JPEG with your edits, kept in `~/Pictures/Veejus/From Photos`; dropping it again after another edit brings in the new version. Without the Photos drop helper (`npm run build:photodrop`; not in the zips built on Windows), Photos only hands over a preview frame for a video and a HEIC file Veejus can't read for an edited photo: drag the item to the Desktop first and drop that file instead.
 - **Where your data lives:** the autosave and recent-sets list are in `~/Library/Application Support/Veejus`.
 
 ## Installing (Windows)
