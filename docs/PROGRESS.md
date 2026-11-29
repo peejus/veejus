@@ -2071,7 +2071,7 @@ Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradati
 - With sync on, the camera picture runs about one frame (33–50 ms) behind live; switch sync off for the lowest latency.
 - Buffering keeps copies of recent frames: at 1080p, a 500 ms delay holds about 30 frames (about 250 MB of GPU memory at 60 fps). Keep the delay as short as works.
 
-## Matrix rain (completed 2026-11-28, awaiting approval)
+## Matrix rain (completed and approved 2026-11-28)
 
 Asked for: an additional visual effect with "Matrix"-style falling characters across the screen.
 
