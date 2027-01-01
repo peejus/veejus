@@ -30,6 +30,7 @@ export const EFFECT_INDEX: Record<EffectType, number> = {
   clones: 20,
   aura: 21,
   spotlight: 22,
+  snow: 23,
 }
 
 /** uBeat wraps here; every beat count the effects offer divides it. */
@@ -90,6 +91,20 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
   return length(p - a - ab * t);
 }
+
+// Snow: four random numbers 0..1 for a grid cell. Whole-number math (PCG), so it is exact on
+// every GPU and the test suite can mirror it.
+uint pcg(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+vec4 cellRandom(int x, int y, int layer) {
+  uint h = pcg(uint(x + 4096) + pcg(uint(y) + pcg(uint(layer))));
+  uvec4 b = uvec4(h, h >> 8u, h >> 16u, h >> 24u) & 255u;
+  return vec4(b) / 255.0;
+}
+const int SNOW_LAYERS = 13;
 
 // Position within a cycle of n beats, 0..1 (n > 0).
 float cyc(float n) { return fract(uBeat / n); }
@@ -332,6 +347,41 @@ void main() {
       if (uP.z > 0.0) k = mix(k, 1.0, 0.5 * pow(1.0 - cyc(uP.z), 3.0) * amt);
       outColor = vec4(c.rgb * k, c.a);
     }
+  } else if (uType == 23) {               // snow: layers of flakes, far to near
+    // A gust on each cycle whips the snow across, alternating left and right.
+    float f = cyc(uP.z);
+    float dirn = mod(floor(uBeat / uP.z), 2.0) < 0.5 ? 1.0 : -1.0;
+    float blown = dirn * (1.0 - 2.0 * pow(1.0 - f, 3.0));
+    vec2 p = vec2((uv.x - 0.5) * aspect, uv.y);
+    vec4 snow = vec4(0.0);
+    for (int i = 0; i < SNOW_LAYERS; i++) {
+      float near = float(i) / float(SNOW_LAYERS - 1);
+      float cells = mix(26.0, 5.0, sqrt(near));         // flakes down the screen: near ones are big
+      // A whole number of rows per beat wrap, so the fall never jumps.
+      float rows = max(1.0, floor(uP.w * mix(0.4, 1.0, near) * cells * ${BEAT_WRAP}.0 + 0.5));
+      vec2 q = p * cells;
+      q.x -= blown * uP.y * 0.3 * mix(0.4, 1.0, near) * cells;
+      q.y += rows * uBeat / ${BEAT_WRAP}.0;
+      // Each row starts somewhere else, so no columns show.
+      float row = mod(floor(q.y), rows);
+      q.x += fract(row * 0.618034 + near * 7.3);
+      vec2 cell = floor(q);
+      vec4 r = cellRandom(int(cell.x), int(row), i);
+      // Flakes appear one by one as the intensity rises, growing in rather than popping. Every
+      // other layer joins in only for heavy snow.
+      float amount = i % 2 == 0 ? amt : clamp(amt * 2.0 - 1.0, 0.0, 1.0);
+      float here = clamp((amount * 1.15 - r.w) / 0.15, 0.0, 1.0);
+      if (here <= 0.0) continue;
+      float flutter = 0.1 * sin(2.0 * PI * (uBeat / 4.0 + r.z));
+      vec2 at = vec2(0.3 + 0.4 * r.x + flutter, 0.2 + 0.6 * r.y);
+      float size = (0.07 + 0.08 * r.z) * (0.7 + 0.6 * amt * amt) * here;
+      float d = length(q - cell - at);
+      // Near flakes are softer, as if out of focus.
+      float a = smoothstep(size, size * mix(0.5, 0.1, near), d) * mix(0.6, 0.95, near);
+      vec3 col = mix(vec3(0.8, 0.88, 1.0), vec3(1.0), near);
+      snow = over(vec4(col * a, a), snow);
+    }
+    outColor = over(snow, c);
   } else {                                // feedback / trails: lighten over the decayed past
     // The small bias makes trails fade out fully instead of sticking at an 8-bit residue
     // (round(v * 0.98) == v for small v).

@@ -2087,3 +2087,9 @@ Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradati
 - Tested with fake cameras only. Five real USB cameras depend on the computer's USB bandwidth.
 - Cuts are hard cuts; there is no crossfade.
 - On this Mac, `livecam.spec.ts` "neon outline glows just outside you" fails (51, expects over 60). It fails the same way without these changes.
+
+## Snow (1.3.0, 2026-12-31)
+
+- **Snow** effect (FX → **+ Add effect**) and **Snowfall** preset, on any layer or Master: Intensity (light to heavy), Wind, Beats per gust and Fall speed.
+- One shader pass: 13 layers of flakes with parallax, every other layer joining in above half intensity. Each gust moves the snow from one side to the other, fastest on the beat. Flakes come from whole-number hashing, so the picture is the same on every GPU.
+- End-to-end (`photofx.spec.ts`, now 11 tests): 1,800 pixels a frame compared with the same formula at the beat the frame was drawn, with and without wind; coverage is nothing at 0 and grows from light to heavy. At full intensity: 60 fps at 1920×1016, no dropped frames.
