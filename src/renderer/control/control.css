@@ -2137,23 +2137,18 @@ button.slider-value:disabled {
   font-size: 13px;
 }
 
-/* Narrow windows: a slimmer right column, and the library becomes a scrolling strip. */
+/* Narrow windows: slimmer side columns. */
 @media (max-width: 1100px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr) 320px;
   }
-  .library .pad-grid {
-    grid-auto-flow: column;
-    grid-auto-columns: 132px;
-    grid-template-columns: none;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-  .library {
-    min-height: 0;
-    flex: none;
-  }
-  /* Keep the five strips side by side; drop the now-playing line to save height. */
+}
+
+/* A narrow main column keeps the five strips side by side, dropping what there's no room for. */
+.main-area {
+  container: main / inline-size;
+}
+@container main (max-width: 720px) {
   .mixer {
     gap: 4px;
     padding: 6px;
@@ -2179,11 +2174,6 @@ button.slider-value:disabled {
 }
 .main-area > * {
   flex-shrink: 0;
-}
-.main-area > .library {
-  /* Fill what's left and scroll inside; never shorter than about one row of clips. */
-  flex: 1 1 0;
-  min-height: 210px;
 }
 .context-panel {
   overflow-x: hidden;
@@ -2628,39 +2618,6 @@ button.slider-value:disabled {
   color: var(--muted);
 }
 
-/* ---- Resizable library (drag the grip up, or Expand) ---- */
-.library-grip {
-  position: absolute;
-  top: -7px;
-  left: 0;
-  right: 0;
-  height: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: ns-resize;
-  touch-action: none;
-  z-index: 2;
-}
-.library-grip span {
-  width: 44px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--border);
-  transition: background 0.1s;
-}
-.library-grip:hover span,
-.library-grip:focus-visible span {
-  background: var(--accent);
-}
-.library-grip:focus-visible {
-  outline: none;
-}
-.main-area > .library.sized {
-  /* An explicit height (set inline) instead of filling what's left. */
-  min-height: 210px;
-}
-
 /* ---- Shortcut sheet: your pads (which keys do something) ---- */
 .your-pads h3 {
   margin: 14px 0 4px;
@@ -2966,7 +2923,7 @@ button.slider-value:disabled {
   margin-bottom: 12px;
 }
 
-/* Show tab: looks and effects per layer, above the library. */
+/* Show tab: looks and effects per layer, under the mixer. */
 .show-fx {
   border-left: 4px solid var(--layer-color);
 }
@@ -3005,7 +2962,7 @@ button.slider-value:disabled {
   min-width: 0;
 }
 .show-fx .fx-preset-hint {
-  /* One line each, so every look fits above the library; the tooltip has the rest. */
+  /* One line each, to keep the section short; the tooltip has the rest. */
   width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3029,4 +2986,172 @@ button.slider-value:disabled {
 }
 .show-fx .hint {
   margin: 8px 0 0;
+}
+
+/* ---- The library: its own column, left of the pads ---- */
+.workspace.with-library {
+  grid-template-columns: auto minmax(0, 1fr) 360px;
+}
+.library[hidden] {
+  display: none;
+}
+.workspace > .library {
+  width: 236px;
+  min-width: 0;
+  /* A width chosen in a bigger window gives way in a smaller one. */
+  max-width: max(150px, calc(100vw - 360px - 440px - 60px));
+  min-height: 0;
+  padding: 10px 12px;
+  container: library / inline-size;
+}
+.workspace > .library.folded {
+  width: 38px;
+  padding: 0;
+}
+.library .library-header {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.library .library-search {
+  order: 1;
+  flex: 1 1 100%;
+  max-width: none;
+  min-width: 0;
+}
+.library .library-header .row {
+  order: 2;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+}
+.library .library-header .row button {
+  flex: 1 1 auto;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.library-fold {
+  margin-left: auto;
+  padding: 2px 8px;
+}
+.library .library-filters {
+  /* Many collections scroll here instead of pushing the clips down. */
+  flex: none;
+  max-height: 92px;
+  overflow-y: auto;
+  gap: 4px;
+}
+.library .pad-grid {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+}
+.library .empty-library {
+  padding: 12px;
+  font-size: 13px;
+}
+.library .undo-toast {
+  left: 8px;
+  right: 8px;
+  transform: none;
+}
+@container library (max-width: 300px) {
+  /* Small tiles: the name only; select a clip to see its details. */
+  .pad-meta:not(:has(.pad-error)) {
+    display: none;
+  }
+}
+.library-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -11px;
+  width: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 2;
+}
+.library-edge span {
+  width: 4px;
+  height: 44px;
+  border-radius: 2px;
+  background: var(--border);
+  transition: background 0.1s;
+}
+.library-edge:hover span,
+.library-edge:focus-visible span {
+  background: var(--accent);
+}
+.library-edge:focus-visible {
+  outline: none;
+}
+.library-rail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border: none;
+  background: transparent;
+}
+.library-rail-name {
+  writing-mode: vertical-rl;
+  font-weight: 700;
+}
+.library-rail .count {
+  margin: 0;
+  padding: 1px 5px;
+}
+@media (max-width: 1300px) {
+  .workspace.with-library {
+    grid-template-columns: auto minmax(0, 1fr) 320px;
+  }
+}
+@media (max-width: 1100px) {
+  .workspace.with-library {
+    grid-template-columns: auto minmax(0, 1fr) 270px;
+  }
+  .workspace > .library:not(.folded) {
+    width: 150px;
+  }
+}
+
+.library .library-header h2 {
+  /* Room for the fold button in the corner. */
+  flex: 1;
+  min-width: 0;
+  padding-right: 30px;
+}
+.library-fold {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+@container main (max-width: 720px) {
+  /* Names get a line to themselves, so Overlay A and B can be told apart. */
+  .strip-top {
+    flex-wrap: wrap;
+  }
+  .strip-name {
+    flex: 1 1 100%;
+  }
+  .strip .blackout {
+    min-width: 0;
+    padding: 4px 2px;
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+}
+
+/* Both views stay reachable however narrow the window is. */
+.view-tabs {
+  flex: none;
+}
+.view-tabs button {
+  white-space: nowrap;
 }

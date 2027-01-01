@@ -4,7 +4,7 @@ import type { ProbeResult } from './probe'
 import { bridge, request } from './bridge'
 import type { LibraryState } from './useLibrary'
 import { CLIP_DRAG_TYPE } from './PadGrid'
-import { useLibrarySize } from './useLibrarySize'
+import { useLibraryColumn } from './useLibraryColumn'
 import { importSummary, photosWaitNotice } from './AutoPlay'
 
 const UNDO_MS = 10_000
@@ -212,6 +212,8 @@ const Pad = memo(function Pad({
 // ---- Panel --------------------------------------------------------------------
 
 interface Props {
+  /** Out of sight while another view is showing (it keeps its search and filters). */
+  hidden?: boolean
   library: LibraryState
   onPlay(id: string): void
   selectedId: string | null
@@ -220,8 +222,9 @@ interface Props {
   assigned: Record<string, number>
 }
 
-export function LibraryPanel({ library, onPlay, selectedId, onSelect, assigned }: Props) {
-  const { ref: sizeRef, style: sizeStyle, expanded, toggleExpanded, gripProps } = useLibrarySize()
+/** The clips, in their own column left of the pads, so they can be dragged straight across. */
+export function LibraryPanel({ hidden, library, onPlay, selectedId, onSelect, assigned }: Props) {
+  const { ref, open, setOpen, width, edgeProps } = useLibraryColumn()
   const [dragging, setDragging] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -294,6 +297,7 @@ export function LibraryPanel({ library, onPlay, selectedId, onSelect, assigned }
   const onDrop = (e: DragEvent) => {
     e.preventDefault()
     setDragging(false)
+    setOpen(true) // files can be dropped on the folded rail too
     const paths = [...e.dataTransfer.files].map((f) => bridge.getPathForFile(f)).filter(Boolean)
     if (paths.length === 0) return
     const wait = photosWaitNotice(paths)
@@ -333,11 +337,15 @@ export function LibraryPanel({ library, onPlay, selectedId, onSelect, assigned }
 
   return (
     <section
-      ref={sizeRef}
-      style={sizeStyle}
+      ref={ref}
+      style={width === null ? undefined : { width }}
+      hidden={hidden}
+      aria-label="Library"
       data-testid="library"
-      className={`panel library${dragging ? ' dragging' : ''}${sizeStyle ? ' sized' : ''}`}
+      className={`panel library${dragging ? ' dragging' : ''}${open ? '' : ' folded'}`}
       onDragOver={(e) => {
+        // A clip on its way to a pad just passes over; anything from outside can be dropped.
+        if (e.dataTransfer.types.includes(CLIP_DRAG_TYPE)) return
         e.preventDefault()
         e.dataTransfer.dropEffect = 'copy'
         setDragging(true)
@@ -347,173 +355,191 @@ export function LibraryPanel({ library, onPlay, selectedId, onSelect, assigned }
       }}
       onDrop={onDrop}
     >
-      <div className="library-grip" {...gripProps}>
-        <span aria-hidden="true" />
-      </div>
-      <div className="library-header">
-        <h2 title="Click a clip to select it, double-click to play it now on the Background, drag it onto a pad to assign it">
-          Library{' '}
-          <span className="count" data-testid="clip-count">
-            {clips.length}
-          </span>
-        </h2>
-        {clips.length > 0 && (
-          <input
-            className="library-search"
-            type="search"
-            placeholder="Search…"
-            aria-label="Search clips"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        )}
-        <div className="row">
-          <button
-            className="subtle library-expand"
-            aria-pressed={expanded}
-            title={
-              expanded
-                ? 'Back to the normal size, under the pads and mixer'
-                : 'Make the library fill the column (the pads and mixer scroll up)'
-            }
-            onClick={toggleExpanded}
-          >
-            {expanded ? '⤡ Shrink' : '⤢ Expand'}
-          </button>
-          <button
-            onClick={() => runImport(request({ type: 'pickAndImport', mode: 'files' }, 'imported'))}
-          >
-            Add files…
-          </button>
-          <button
-            onClick={() =>
-              runImport(request({ type: 'pickAndImport', mode: 'folder' }, 'imported'))
-            }
-          >
-            Add folder…
-          </button>
-          {clips.length > 0 && (
+      {open ? (
+        <>
+          <div className="library-header">
+            <h2 title="Click a clip to select it, double-click to play it now on the Background, drag it onto a pad to assign it">
+              Library{' '}
+              <span className="count" data-testid="clip-count">
+                {clips.length}
+              </span>
+            </h2>
             <button
-              className="subtle"
-              onClick={() =>
-                setConfirm({
-                  ids: clips.map((c) => c.id),
-                  text: `Remove all ${clips.length} clips from the library? Files on disk are not touched.`,
-                  action: 'Remove all',
-                })
-              }
+              className="subtle library-fold"
+              aria-expanded="true"
+              aria-label="Hide library"
+              title="Fold the library away to give the pads more room"
+              onClick={() => setOpen(false)}
             >
-              Clear library…
+              ◂
             </button>
-          )}
-        </div>
-      </div>
-      {clips.length > 0 && (
-        <div className="library-filters" role="group" aria-label="Clip filter">
-          {FILTERS.map((f) =>
-            f !== 'all' && counts[f] === 0 ? null : (
+            {clips.length > 0 && (
+              <input
+                className="library-search"
+                type="search"
+                placeholder="Search…"
+                aria-label="Search clips"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            )}
+            <div className="row">
               <button
-                key={f}
-                className={`chip${filter === f ? ' on' : ''}${f === 'broken' ? ' bad' : ''}`}
-                aria-pressed={filter === f}
-                onClick={() => setFilter(f)}
+                onClick={() =>
+                  runImport(request({ type: 'pickAndImport', mode: 'files' }, 'imported'))
+                }
               >
-                {FILTER_LABELS[f]} <span className="chip-count">{counts[f]}</span>
+                Add files…
               </button>
-            ),
+              <button
+                onClick={() =>
+                  runImport(request({ type: 'pickAndImport', mode: 'folder' }, 'imported'))
+                }
+              >
+                Add folder…
+              </button>
+              {clips.length > 0 && (
+                <button
+                  className="subtle"
+                  onClick={() =>
+                    setConfirm({
+                      ids: clips.map((c) => c.id),
+                      text: `Remove all ${clips.length} clips from the library? Files on disk are not touched.`,
+                      action: 'Remove all',
+                    })
+                  }
+                >
+                  Clear library…
+                </button>
+              )}
+            </div>
+          </div>
+          {clips.length > 0 && (
+            <div className="library-filters" role="group" aria-label="Clip filter">
+              {FILTERS.map((f) =>
+                f !== 'all' && counts[f] === 0 ? null : (
+                  <button
+                    key={f}
+                    className={`chip${filter === f ? ' on' : ''}${f === 'broken' ? ' bad' : ''}`}
+                    aria-pressed={filter === f}
+                    onClick={() => setFilter(f)}
+                  >
+                    {FILTER_LABELS[f]} <span className="chip-count">{counts[f]}</span>
+                  </button>
+                ),
+              )}
+              {(favorites > 0 || tags.length > 0) && <span className="chip-divider" />}
+              {favorites > 0 && (
+                <button
+                  className={`chip${collection === FAVORITES ? ' on' : ''}`}
+                  aria-pressed={collection === FAVORITES}
+                  onClick={() => setCollection(collection === FAVORITES ? null : FAVORITES)}
+                >
+                  ★ Favorites <span className="chip-count">{favorites}</span>
+                </button>
+              )}
+              {tags.map((t) => (
+                <button
+                  key={t}
+                  className={`chip tag${collection === t ? ' on' : ''}`}
+                  aria-pressed={collection === t}
+                  title={`Collection: ${t}`}
+                  onClick={() => setCollection(collection === t ? null : t)}
+                >
+                  {t}{' '}
+                  <span className="chip-count">
+                    {clips.filter((c) => c.tags.includes(t)).length}
+                  </span>
+                </button>
+              ))}
+              {broken.length > 0 && (
+                <button
+                  className="subtle remove-broken"
+                  title="Remove the clips that can't be played"
+                  onClick={() => removeWithUndo(broken.map((c) => c.id))}
+                >
+                  Remove {broken.length} broken
+                </button>
+              )}
+            </div>
           )}
-          {(favorites > 0 || tags.length > 0) && <span className="chip-divider" />}
-          {favorites > 0 && (
-            <button
-              className={`chip${collection === FAVORITES ? ' on' : ''}`}
-              aria-pressed={collection === FAVORITES}
-              onClick={() => setCollection(collection === FAVORITES ? null : FAVORITES)}
-            >
-              ★ Favorites <span className="chip-count">{favorites}</span>
-            </button>
+          {confirm && (
+            <div className="confirm-bar" role="alertdialog" aria-label="Confirm removing clips">
+              <span>{confirm.text}</span>
+              <button className="danger" onClick={() => removeWithUndo(confirm.ids)}>
+                {confirm.action}
+              </button>
+              <button onClick={() => setConfirm(null)}>Cancel</button>
+            </div>
           )}
-          {tags.map((t) => (
-            <button
-              key={t}
-              className={`chip tag${collection === t ? ' on' : ''}`}
-              aria-pressed={collection === t}
-              title={`Collection: ${t}`}
-              onClick={() => setCollection(collection === t ? null : t)}
-            >
-              {t}{' '}
-              <span className="chip-count">{clips.filter((c) => c.tags.includes(t)).length}</span>
-            </button>
-          ))}
-          {broken.length > 0 && (
-            <button
-              className="subtle remove-broken"
-              title="Remove the clips that can't be played"
-              onClick={() => removeWithUndo(broken.map((c) => c.id))}
-            >
-              Remove {broken.length} broken
-            </button>
+          {undo && (
+            <div className="confirm-bar undo-toast" role="status">
+              <span>
+                Removed {undo.count} clip{undo.count === 1 ? '' : 's'}.
+              </span>
+              <button onClick={undoRemove}>Undo</button>
+            </div>
           )}
-        </div>
-      )}
-      {confirm && (
-        <div className="confirm-bar" role="alertdialog" aria-label="Confirm removing clips">
-          <span>{confirm.text}</span>
-          <button className="danger" onClick={() => removeWithUndo(confirm.ids)}>
-            {confirm.action}
-          </button>
-          <button onClick={() => setConfirm(null)}>Cancel</button>
-        </div>
-      )}
-      {undo && (
-        <div className="confirm-bar undo-toast" role="status">
-          <span>
-            Removed {undo.count} clip{undo.count === 1 ? '' : 's'}.
-          </span>
-          <button onClick={undoRemove}>Undo</button>
-        </div>
-      )}
-      {notice && (
-        <p className="notice" data-testid="import-notice" onClick={() => setNotice(null)}>
-          {notice}
-        </p>
-      )}
-      {clips.length === 0 ? (
-        <div className="empty-library">
-          Drop clips or folders here. MP4, WebM, MOV, GIF, WebP, APNG, PNG and JPEG are supported.
-        </div>
-      ) : shown.length === 0 ? (
-        <div className="empty-library small">
-          No clips match.{' '}
-          <button
-            className="link"
-            onClick={() => {
-              setQuery('')
-              setFilter('all')
-            }}
-          >
-            Show all
-          </button>
-        </div>
+          {notice && (
+            <p className="notice" data-testid="import-notice" onClick={() => setNotice(null)}>
+              {notice}
+            </p>
+          )}
+          {clips.length === 0 ? (
+            <div className="empty-library">
+              Drop clips or folders here. MP4, WebM, MOV, GIF, WebP, APNG, PNG and JPEG are
+              supported.
+            </div>
+          ) : shown.length === 0 ? (
+            <div className="empty-library small">
+              No clips match.{' '}
+              <button
+                className="link"
+                onClick={() => {
+                  setQuery('')
+                  setFilter('all')
+                }}
+              >
+                Show all
+              </button>
+            </div>
+          ) : (
+            <div className="pad-grid">
+              {shown.map((clip) => (
+                <Pad
+                  key={clip.id}
+                  clip={clip}
+                  probe={library.probes[clip.id]}
+                  error={errorOf(clip, library)}
+                  outputState={library.outputStates[clip.id]}
+                  playing={library.playingId === clip.id}
+                  selected={selectedId === clip.id}
+                  assigned={assigned[clip.id] ?? 0}
+                  onSelect={select}
+                  onPlay={onPlay}
+                  onRemove={removeOne}
+                />
+              ))}
+            </div>
+          )}
+          <div className="library-edge" {...edgeProps}>
+            <span aria-hidden="true" />
+          </div>
+        </>
       ) : (
-        <div className="pad-grid">
-          {shown.map((clip) => (
-            <Pad
-              key={clip.id}
-              clip={clip}
-              probe={library.probes[clip.id]}
-              error={errorOf(clip, library)}
-              outputState={library.outputStates[clip.id]}
-              playing={library.playingId === clip.id}
-              selected={selectedId === clip.id}
-              assigned={assigned[clip.id] ?? 0}
-              onSelect={select}
-              onPlay={onPlay}
-              onRemove={removeOne}
-            />
-          ))}
-        </div>
+        <button
+          className="library-rail"
+          aria-expanded="false"
+          aria-label="Show library"
+          title="Show the library"
+          onClick={() => setOpen(true)}
+        >
+          <span aria-hidden="true">▸</span>
+          <span className="library-rail-name">Library</span>
+          <span className="count">{clips.length}</span>
+        </button>
       )}
-      {dragging && <div className="drop-overlay">Drop to add clips</div>}
+      {dragging && <div className="drop-overlay">{open ? 'Drop to add clips' : '+'}</div>}
     </section>
   )
 }

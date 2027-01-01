@@ -52,7 +52,7 @@ test('right-click or ✎ on a pad edits it in the context panel; ✕ closes it',
 const looks = () => h.control.getByRole('region', { name: 'Looks and effects' })
 const lookTab = (name: string) => looks().getByRole('tab', { name })
 
-test('looks sit in the main column between the mixer and the library, one tab per layer', async () => {
+test('looks sit under the mixer, beside the library, one tab per layer', async () => {
   await expect(looks().getByRole('tab')).toHaveText([
     'Background',
     'Overlay A',
@@ -64,8 +64,8 @@ test('looks sit in the main column between the mixer and the library, one tab pe
   const box = async (sel: string) => (await h.control.locator(sel).boundingBox())!
   const [mixer, fx, library] = [await box('.mixer'), await box('.show-fx'), await box('.library')]
   expect(fx.y).toBeGreaterThanOrEqual(mixer.y + mixer.height)
-  expect(library.y).toBeGreaterThanOrEqual(fx.y + fx.height)
-  expect(fx.width).toBeCloseTo(library.width, 0)
+  expect(fx.width).toBeCloseTo(mixer.width, 0)
+  expect(library.x + library.width).toBeLessThanOrEqual(fx.x)
 })
 
 test('FX on a mixer strip shows that layer’s looks, and a dot shows when active', async () => {
@@ -371,7 +371,7 @@ test('a first-run checklist guides setup until it is done or hidden', async () =
   await expect(strip).toHaveCount(0)
 })
 
-test('below 1100 px wide, the library becomes a single scrolling row', async () => {
+test('below 1100 px wide, the library is one clip wide and the mixer stays in one row', async () => {
   await h.app.evaluate(({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows().find((x) => x.getTitle() !== 'Veejus Output')!
     w.setContentSize(1024, 700)
@@ -381,15 +381,10 @@ test('below 1100 px wide, the library becomes a single scrolling row', async () 
       h.control.evaluate(() => (globalThis as unknown as { innerWidth: number }).innerWidth),
     )
     .toBe(1024)
-  const flow = await h.control.locator('.library .pad-grid').evaluate(
-    (el) =>
-      (
-        globalThis as unknown as {
-          getComputedStyle(e: unknown): { gridAutoFlow: string }
-        }
-      ).getComputedStyle(el).gridAutoFlow,
-  )
-  expect(flow).toBe('column')
+  const lefts = await h.control
+    .locator('.library .pad')
+    .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)))
+  expect(new Set(lefts).size).toBe(1)
   // The mixer keeps its five strips in one row.
   const tops = await h.control
     .locator('.mixer .strip')

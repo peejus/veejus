@@ -89,9 +89,11 @@ function lockDown(win: BrowserWindow): void {
 }
 
 function createControlWindow(): BrowserWindow {
+  // Room for three columns, where the screen has it.
+  const { workAreaSize } = screen.getPrimaryDisplay()
   const win = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    width: Math.max(900, Math.min(1480, workAreaSize.width)),
+    height: Math.max(600, Math.min(900, workAreaSize.height)),
     minWidth: 900,
     minHeight: 600,
     title: 'Veejus Control',

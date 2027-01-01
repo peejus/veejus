@@ -518,7 +518,15 @@ export function App() {
       )}
       <RelinkDialog set={set} />
 
-      <div className="workspace">
+      <div className={`workspace${view === 'show' ? ' with-library' : ''}`}>
+        <LibraryPanel
+          hidden={view !== 'show'}
+          library={library}
+          onPlay={playClip}
+          selectedId={selectedClip}
+          onSelect={selectClip}
+          assigned={assigned}
+        />
         <main className="main-area" hidden={view !== 'show'}>
           {library.clips.length === 0 && (
             <QuickStart onImport={importFor} onImportPaths={importPathsFor} />
@@ -560,13 +568,6 @@ export function App() {
             onFx={showFx.reveal}
           />
           <ShowFx fx={fx} show={showFx} />
-          <LibraryPanel
-            library={library}
-            onPlay={playClip}
-            selectedId={selectedClip}
-            onSelect={selectClip}
-            assigned={assigned}
-          />
         </main>
         {view === 'cam' && (
           <main className="main-area">
@@ -624,7 +625,7 @@ export function App() {
                 <h2>Nothing selected</h2>
                 <p className="hint">
                   Right-click a pad (or ✎) to edit it, or click a library clip to inspect and play
-                  it. Looks and effects are above the library.
+                  it. Looks and effects are under the mixer.
                 </p>
               </div>
             )}

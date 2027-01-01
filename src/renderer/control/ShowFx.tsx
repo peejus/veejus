@@ -60,7 +60,7 @@ export function useShowFx(): ShowFxLink {
 }
 
 /**
- * Looks and effects for what's playing (photos, videos, GIFs), above the library: a tab per
+ * Looks and effects for what's playing (photos, videos, GIFs), under the mixer: a tab per
  * layer, one-click looks, and the settings of whatever is on underneath.
  */
 export function ShowFx({ fx, show }: { fx: FxLink; show: ShowFxLink }) {

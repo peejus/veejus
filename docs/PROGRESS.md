@@ -2099,3 +2099,10 @@ Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradati
 - The Show tab's effects moved from the right sidebar to a **Looks** section between the mixer and the library (`ShowFx.tsx`), styled like the Live Cam looks: a tab per layer and Master, one-click looks, and the effect settings side by side underneath. It can be folded away, and remembers that.
 - **FX** on a mixer strip selects that layer and scrolls its looks into view. The sidebar keeps the pad, clip and auto-play panels, and still shows effects for the two Live Cam layers.
 - `FxPanel.tsx` is split into `LookButtons` and `ChainEditor`, shared by both places.
+
+## The library beside the pads (1.5.0, 2026-12-31)
+
+- The library moved from the bottom of the main column to its own full-height column left of the pads, so clips and pads are on screen together and dragging never needs a scroll.
+- Its right edge resizes it (mouse, or the arrow keys when focused) and **◂** folds it to a rail. Both are remembered (`useLibraryColumn.ts`, which replaces the height grip and Expand). Files can be dropped on the rail too.
+- The library is hidden in the Live Cam tab. The mixer's compact layout now follows the width of its own column instead of the window's.
+- The control window opens larger where the screen has room (up to 1480×900).
