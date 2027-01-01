@@ -83,7 +83,8 @@ The stress test is skipped until `npm run fixtures:stress` has been run once.
   - the four layer colors: blue, orange, cyan, purple
 - **Screen layout:**
   - **Top bar:** **Output** and **Audio** status pills (click one to set it up), a **Fullscreen** toggle, output fps, and **⚙ Setup**.
-  - **Left column:** the pads, the **mixer** (one strip per layer plus Master) and the library.
+  - **Left column:** the **library**, right beside the pads so clips drag straight across. Drag its right edge to resize it (double-click to reset), or fold it to a slim strip with **◂**.
+  - **Middle:** the pads, the **mixer** (one strip per layer plus Master) and the **Looks**.
   - **Right column:** the output preview, the tempo panel, and a **context panel** that shows whatever you selected: a pad, a layer's effects, or a library clip.
   - **⚙ Setup** (a drawer) holds everything you set before the show: **Audio**, **Output** (display, fullscreen, background color), **Clock** and **Diagnostics** (stats and the output's debug overlay).
 
@@ -102,11 +103,12 @@ The stress test is skipped until `npm run fixtures:stress` has been run once.
   - **Placement and keying:** the pad editor also sets placement (full screen, center, corners, lower third, left or right half, random spot; size, offset, rotation; pop or slide entrances in beats) and keying (green screen, blue screen, custom color, or luma).
   - **Under a takeover:** the lower layers keep playing, dim, pause or hide.
   - **Master:** brightness and **Blackout** (`` ` `` key). The **Output preview** at the top right mirrors what the audience sees.
-- **Effects & modulation:** press **FX** on a mixer strip (a green dot means that layer has effects on). Its effects open in the context panel.
-  - **Presets:** one click turns on **Kick Bump**, **Snare Strobe**, **Bar Shake** or **Drop Flash**, or one of the photo presets: **Photo Pulse**, **Photo Fold**, **Photo Bounce**, **Pixel Spin**, **Photo Wave**, **Photo Slice**, **Photo Twirl** or **Mystify**.
+- **Effects & modulation:** the **Looks** section sits under the mixer in the Show tab, with a tab for each layer and **Master** (a green dot means that layer has effects on). **FX** on a mixer strip jumps to its looks, and **Hide** folds the section away. Click a look to turn it on; its settings appear underneath. The Live Cam layers' effects open on the right, in the Live Cam tab.
+  - **Looks:** one click turns on **Kick Bump**, **Snare Strobe**, **Bar Shake** or **Drop Flash**, or one of the photo presets: **Photo Pulse**, **Photo Fold**, **Photo Bounce**, **Pixel Spin**, **Photo Wave**, **Photo Slice**, **Photo Twirl**, **Mystify** or **Snowfall**.
   - **Beat-locked photo effects:** **Pulse** (swells and glows on the beat), **Fold** (one half hinges over onto the other, shut on the beat; side or up, 1–8 panels), **Bounce** (lifts between beats, lands and squashes on them) **Pixel spin** (a wave of spinning tiles that bounces back and forth across the picture), **Wave** (a ripple rolls out from the middle on the beat), **Slice** (strips slide apart on the beat, swapping sides each time) and **Twirl** (the middle twists on the beat, alternating direction, and unwinds). Each has its own beat count (Beats per pulse / fold / bounce / sweep), so it follows whatever clock is running without a modulator, and longer cycles line up with bar 1. They work on any clip, but are made for still photos.
   - **Mystify lines:** two bouncing four-cornered shapes with fading trails, drawn in shifting colors over the picture, in the style of the classic Mystify screensaver. They jump forward on each beat (**Beat punch**; 0 glides evenly) and flash brighter on it. Set Brightness, Trails (1–8) and Speed. Put it on **Master** to draw over everything, even an empty screen.
-  - **Effects:** **+ Add effect** shows a card for each: strobe/flash, RGB split, kaleidoscope, mirror, pixelate, zoom bump, shake, invert, hue rotate, feedback trails, pulse, fold, bounce, pixel spin, wave, slice, twirl, Mystify lines. They apply in order (↑/↓ to reorder).
+  - **Snow:** snow falls over the picture, and a gust on the beat blows it one way, then the other. **Intensity** goes from a few light flakes to a blizzard, **Wind** sets how far the gusts carry it (0 falls straight down), **Beats per gust** how often they come, and **Fall speed** how fast it drops. Put it on **Master** to snow over everything.
+  - **Effects:** **+ Add effect** shows a card for each: strobe/flash, RGB split, kaleidoscope, mirror, pixelate, zoom bump, shake, invert, hue rotate, feedback trails, pulse, fold, bounce, pixel spin, wave, slice, twirl, Mystify lines, snow. They apply in order (↑/↓ to reorder).
   - **Make anything move with the music:** press **~** next to any effect setting, or under **Layer motion and opacity** for opacity, scale, rotation and position. A modulator opens right there. Its source is one of:
     - a beat-synced **LFO** (sine, triangle, saw, square, random step; 1/16 note to 8 bars)
     - a **beat envelope** (every beat, beats 2 & 4, bar, phrase, detected kick or snare/hat)

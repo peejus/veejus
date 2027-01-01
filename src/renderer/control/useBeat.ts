@@ -39,12 +39,14 @@ export function useBeat(): BeatLink {
   return { state, command, onBeat }
 }
 
-/** Is focus somewhere that needs these keys for itself (text entry, sliders, menus)? */
-function keysBelongToTarget(target: EventTarget | null): boolean {
+/** Is focus somewhere that needs this key for itself (text entry, sliders, menus)? */
+function keyBelongsToTarget(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
   // Custom sliders (the trim handles) use the arrow keys.
   if (target.getAttribute('role') === 'slider') return true
+  // The library's edge resizes with the arrows; Space and Enter still tap and resync there.
+  if (target.getAttribute('role') === 'separator' && key.startsWith('Arrow')) return true
   const tag = target.tagName
   return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA'
 }
@@ -56,7 +58,7 @@ function keysBelongToTarget(target: EventTarget | null): boolean {
 export function useBeatShortcuts(command: (c: BeatCommand) => void, nudgeMs: number): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (keysBelongToTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
+      if (keyBelongsToTarget(e.target, e.key) || e.ctrlKey || e.metaKey || e.altKey) return
       let c: BeatCommand | null = null
       if (e.key === ' ' && !e.repeat) c = { type: 'tap' }
       else if (e.key === 'Enter' && !e.repeat) c = { type: 'resyncDownbeat' }

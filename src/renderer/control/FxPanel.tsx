@@ -53,6 +53,7 @@ const EFFECT_CARDS: Record<EffectType, { icon: string; hint: string }> = {
   slice: { icon: '☰', hint: 'Strips slide left and right on the beat' },
   twirl: { icon: '꩜', hint: 'Twist the middle on the beat, then unwind' },
   mystify: { icon: '⟡', hint: 'Bouncing color lines over the picture' },
+  snow: { icon: '❄', hint: 'Falling snow that gusts on the beat, light to heavy' },
   outline: { icon: '◯', hint: 'A neon glow around you (needs the Live Cam finding you)' },
   silhouette: { icon: '●', hint: 'Fill you with a color or black (needs the Live Cam)' },
   clones: { icon: '⫴', hint: 'Copies to the sides that swing on the beat (best on Cam: you)' },
@@ -125,8 +126,34 @@ interface Ctx {
   live(target: string): LiveSource
 }
 
-/** The effects and modulators of one layer (or the master), shown in the context panel. */
-export function FxPanel({ fx, scope }: { fx: FxLink; scope: FxScope }) {
+/** One-click looks for a layer: each adds a preset's effects, or takes them off again. */
+export function LookButtons({ fx, scope }: { fx: FxLink; scope: FxScope }) {
+  return (
+    <div className="fx-presets">
+      {PRESET_IDS.filter(
+        // Live Cam looks show on the camera layers and the master, where they make sense.
+        (id) => !CAMERA_PRESETS[id] || scope === 'camFg' || scope === 'camBg' || scope === 'master',
+      ).map((id) => {
+        const on = fx.presetActive(scope, id)
+        return (
+          <button
+            key={id}
+            className={`fx-preset${on ? ' on' : ''}`}
+            aria-pressed={on}
+            title={PRESET_LABELS[id].hint}
+            onClick={() => fx.togglePreset(scope, id)}
+          >
+            <span className="fx-preset-name">{PRESET_LABELS[id].label}</span>
+            <span className="fx-preset-hint">{PRESET_LABELS[id].hint}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** The effects and modulators on one chain: add, reorder, adjust and modulate. */
+export function ChainEditor({ fx, scope }: { fx: FxLink; scope: FxScope }) {
   const [cardsOpen, setCardsOpen] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   // Live sources are cached per scope + target so sliders don't resubscribe on every render.
@@ -166,44 +193,19 @@ export function FxPanel({ fx, scope }: { fx: FxLink; scope: FxScope }) {
   )
 
   return (
-    <div className="fx-panel" data-testid={`fx-panel-${scope}`}>
-      <h2>Effects · {SCOPE_NAMES[scope]}</h2>
-
-      <div className="fx-presets">
-        {PRESET_IDS.filter(
-          // Live Cam looks show on the camera layers and the master, where they make sense.
-          (id) =>
-            !CAMERA_PRESETS[id] || scope === 'camFg' || scope === 'camBg' || scope === 'master',
-        ).map((id) => {
-          const on = fx.presetActive(scope, id)
-          return (
-            <button
-              key={id}
-              className={`fx-preset${on ? ' on' : ''}`}
-              aria-pressed={on}
-              onClick={() => fx.togglePreset(scope, id)}
-            >
-              <span className="fx-preset-name">{PRESET_LABELS[id].label}</span>
-              <span className="fx-preset-hint">{PRESET_LABELS[id].hint}</span>
-            </button>
-          )
-        })}
+    <>
+      <div className="fx-items">
+        {chain.effects.map((e, i) => (
+          <EffectRow
+            key={e.id}
+            effect={e}
+            name={names.get(e.id)!}
+            first={i === 0}
+            last={i === chain.effects.length - 1}
+            ctx={ctx}
+          />
+        ))}
       </div>
-
-      <h3>Effects</h3>
-      {chain.effects.length === 0 && (
-        <p className="hint">No effects on this {scope === 'master' ? 'output' : 'layer'} yet.</p>
-      )}
-      {chain.effects.map((e, i) => (
-        <EffectRow
-          key={e.id}
-          effect={e}
-          name={names.get(e.id)!}
-          first={i === 0}
-          last={i === chain.effects.length - 1}
-          ctx={ctx}
-        />
-      ))}
       <button
         className="fx-add-button"
         aria-expanded={cardsOpen}
@@ -252,6 +254,20 @@ export function FxPanel({ fx, scope }: { fx: FxLink; scope: FxScope }) {
           </button>
         </div>
       )}
+    </>
+  )
+}
+
+/** The looks and effects of one Live Cam layer, shown in the context panel. */
+export function FxPanel({ fx, scope }: { fx: FxLink; scope: FxScope }) {
+  const empty = fx.config[scope].effects.length === 0
+  return (
+    <div className="fx-panel" data-testid={`fx-panel-${scope}`}>
+      <h2>Effects · {SCOPE_NAMES[scope]}</h2>
+      <LookButtons fx={fx} scope={scope} />
+      <h3>Effects</h3>
+      {empty && <p className="hint">No effects on this layer yet.</p>}
+      <ChainEditor fx={fx} scope={scope} />
     </div>
   )
 }

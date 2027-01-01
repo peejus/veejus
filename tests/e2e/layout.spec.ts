@@ -49,20 +49,73 @@ test('right-click or ✎ on a pad edits it in the context panel; ✕ closes it',
   await expect(h.control.locator('[data-pad="A3"]')).not.toHaveClass(/selected/)
 })
 
-test('FX on a mixer strip opens that layer’s effects, and a dot shows when active', async () => {
+const looks = () => h.control.getByRole('region', { name: 'Looks and effects' })
+const lookTab = (name: string) => looks().getByRole('tab', { name })
+
+test('looks sit under the mixer, beside the library, one tab per layer', async () => {
+  await expect(looks().getByRole('tab')).toHaveText([
+    'Background',
+    'Overlay A',
+    'Overlay B',
+    'Takeover',
+    'Master',
+  ])
+  await expect(lookTab('Background')).toHaveAttribute('aria-selected', 'true')
+  const box = async (sel: string) => (await h.control.locator(sel).boundingBox())!
+  const [mixer, fx, library] = [await box('.mixer'), await box('.show-fx'), await box('.library')]
+  expect(fx.y).toBeGreaterThanOrEqual(mixer.y + mixer.height)
+  expect(fx.width).toBeCloseTo(mixer.width, 0)
+  expect(library.x + library.width).toBeLessThanOrEqual(fx.x)
+})
+
+test('FX on a mixer strip shows that layer’s looks, and a dot shows when active', async () => {
   const fxA = h.control.getByRole('button', { name: 'Overlay A effects' })
   await fxA.click()
   await expect(fxA).toHaveAttribute('aria-pressed', 'true')
-  await expect(context()).toContainText('Effects · Overlay A')
+  await expect(lookTab('Overlay A')).toHaveAttribute('aria-selected', 'true')
+  await expect(looks()).toBeInViewport()
+  // The sidebar is left alone.
+  await expect(context()).toContainText('Nothing selected')
   await expect(h.control.getByTestId('fx-dot-overlayA')).toHaveCount(0)
-  await context().getByRole('button', { name: 'Kick Bump' }).click()
+  await looks().getByRole('button', { name: 'Kick Bump' }).click()
   await expect(h.control.getByTestId('fx-dot-overlayA')).toBeVisible()
-  // Another strip's FX switches the panel; pressing it again closes it.
+  await expect(lookTab('Overlay A').getByLabel('active')).toBeVisible()
+  // Another strip's FX switches the looks; pressing it again keeps them showing.
   const fxMaster = h.control.getByRole('button', { name: 'Master effects' })
   await fxMaster.click()
-  await expect(context()).toContainText('Effects · Master')
+  await expect(lookTab('Master')).toHaveAttribute('aria-selected', 'true')
+  await expect(looks().getByRole('button', { name: 'Kick Bump' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  )
   await fxMaster.click()
-  await expect(context()).toContainText('Nothing selected')
+  await expect(looks().getByRole('button', { name: 'Kick Bump' })).toBeVisible()
+  // Hide folds them away, and that's remembered.
+  await looks().getByRole('button', { name: 'Hide' }).click()
+  await expect(looks().getByRole('button', { name: 'Kick Bump' })).toHaveCount(0)
+  expect(await h.control.evaluate(() => localStorage.getItem('veejus.showFx.open'))).toBe('0')
+  // A tab opens them again.
+  await lookTab('Overlay A').click()
+  await expect(looks().getByRole('button', { name: 'Kick Bump' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+})
+
+test('a look puts its sliders underneath; picking a pad or clip leaves the looks showing', async () => {
+  await looks().getByRole('button', { name: 'Snowfall' }).click()
+  await expect(
+    looks()
+      .getByTestId('effect-snow')
+      .getByLabel(/Intensity/)
+      .first(),
+  ).toBeVisible()
+  await h.control.locator('[data-pad="A1"]').click({ button: 'right' })
+  await expect(context().getByTestId('pad-editor')).toBeVisible()
+  await expect(looks().getByTestId('effect-snow')).toBeVisible()
+  await context().getByRole('button', { name: 'Close panel' }).click()
+  await looks().getByRole('button', { name: 'Snowfall' }).click()
+  await expect(looks().getByTestId('effect-snow')).toHaveCount(0)
 })
 
 test('selecting a library clip shows it in the context panel', async () => {
@@ -175,9 +228,9 @@ test('drop timing appears in the drop banner only while something is armed', asy
 
 test('effect sliders: double-click resets, click the value to type, Shift-drag fine-tunes', async () => {
   await h.control.getByRole('button', { name: 'Overlay B effects' }).click()
-  await context().getByRole('button', { name: '+ Add effect' }).click()
-  await context().getByRole('button', { name: 'Add Pixelate' }).click()
-  const card = context().getByTestId('effect-pixelate')
+  await looks().getByRole('button', { name: '+ Add effect' }).click()
+  await looks().getByRole('button', { name: 'Add Pixelate' }).click()
+  const card = looks().getByTestId('effect-pixelate')
   const slider = card.getByLabel('Pixelate Block size (px)', { exact: true })
   const value = card.locator('button.slider-value')
   await expect(value).toHaveText('16')
@@ -222,14 +275,14 @@ test('effect sliders: double-click resets, click the value to type, Shift-drag f
 
 test('~ attaches a modulator in place, and the mixer fader shows a moving ghost', async () => {
   await h.control.getByRole('button', { name: 'Overlay A effects' }).click()
-  const motion = context().locator('details.fx-motion')
+  const motion = looks().locator('details.fx-motion')
   if ((await motion.getAttribute('open')) === null) await motion.locator('summary').click()
-  const tilde = context().getByRole('button', { name: 'Modulate Opacity' })
+  const tilde = looks().getByRole('button', { name: 'Modulate Opacity' })
   await expect(tilde).toHaveAttribute('aria-pressed', 'false')
   await tilde.click()
   await expect(tilde).toHaveAttribute('aria-pressed', 'true')
   // Its editor opens right under the parameter (a 1-bar sine by default).
-  const editor = context().locator('.fx-param-mods .mod-item')
+  const editor = looks().locator('.fx-param-mods .mod-item')
   await expect(editor).toHaveCount(1)
   await expect(editor.getByLabel(/Modulator \d+ period/)).toHaveValue('4')
 
@@ -318,7 +371,7 @@ test('a first-run checklist guides setup until it is done or hidden', async () =
   await expect(strip).toHaveCount(0)
 })
 
-test('below 1100 px wide, the library becomes a single scrolling row', async () => {
+test('below 1100 px wide, the library is one clip wide and the mixer stays in one row', async () => {
   await h.app.evaluate(({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows().find((x) => x.getTitle() !== 'Veejus Output')!
     w.setContentSize(1024, 700)
@@ -328,15 +381,10 @@ test('below 1100 px wide, the library becomes a single scrolling row', async () 
       h.control.evaluate(() => (globalThis as unknown as { innerWidth: number }).innerWidth),
     )
     .toBe(1024)
-  const flow = await h.control.locator('.library .pad-grid').evaluate(
-    (el) =>
-      (
-        globalThis as unknown as {
-          getComputedStyle(e: unknown): { gridAutoFlow: string }
-        }
-      ).getComputedStyle(el).gridAutoFlow,
-  )
-  expect(flow).toBe('column')
+  const lefts = await h.control
+    .locator('.library .pad')
+    .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)))
+  expect(new Set(lefts).size).toBe(1)
   // The mixer keeps its five strips in one row.
   const tops = await h.control
     .locator('.mixer .strip')

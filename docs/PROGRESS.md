@@ -2087,3 +2087,22 @@ Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradati
 - Tested with fake cameras only. Five real USB cameras depend on the computer's USB bandwidth.
 - Cuts are hard cuts; there is no crossfade.
 - On this Mac, `livecam.spec.ts` "neon outline glows just outside you" fails (51, expects over 60). It fails the same way without these changes.
+
+## Snow (1.3.0, 2026-12-31)
+
+- **Snow** effect (FX → **+ Add effect**) and **Snowfall** preset, on any layer or Master: Intensity (light to heavy), Wind, Beats per gust and Fall speed.
+- One shader pass: 13 layers of flakes with parallax, every other layer joining in above half intensity. Each gust moves the snow from one side to the other, fastest on the beat. Flakes come from whole-number hashing, so the picture is the same on every GPU.
+- End-to-end (`photofx.spec.ts`, now 11 tests): 1,800 pixels a frame compared with the same formula at the beat the frame was drawn, with and without wind; coverage is nothing at 0 and grows from light to heavy. At full intensity: 60 fps at 1920×1016, no dropped frames.
+
+## Looks in the main column (1.4.0, 2026-12-31)
+
+- The Show tab's effects moved from the right sidebar to a **Looks** section between the mixer and the library (`ShowFx.tsx`), styled like the Live Cam looks: a tab per layer and Master, one-click looks, and the effect settings side by side underneath. It can be folded away, and remembers that.
+- **FX** on a mixer strip selects that layer and scrolls its looks into view. The sidebar keeps the pad, clip and auto-play panels, and still shows effects for the two Live Cam layers.
+- `FxPanel.tsx` is split into `LookButtons` and `ChainEditor`, shared by both places.
+
+## The library beside the pads (1.5.0, 2026-12-31)
+
+- The library moved from the bottom of the main column to its own full-height column left of the pads, so clips and pads are on screen together and dragging never needs a scroll.
+- Its right edge resizes it (mouse, or the arrow keys when focused) and **◂** folds it to a rail. Both are remembered (`useLibraryColumn.ts`, which replaces the height grip and Expand). Files can be dropped on the rail too.
+- The library is hidden in the Live Cam tab. The mixer's compact layout now follows the width of its own column instead of the window's.
+- The control window opens larger where the screen has room (up to 1480×900).

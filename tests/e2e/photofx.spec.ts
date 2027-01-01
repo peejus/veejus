@@ -350,6 +350,7 @@ test('the effects are offered as one-click presets', async () => {
     'Photo Slice',
     'Photo Twirl',
     'Mystify',
+    'Snowfall',
   ])
     await expect(panel.getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible()
   await panel.getByRole('button', { name: /^Photo Bounce/ }).click()
@@ -365,6 +366,128 @@ test('the effects are offered as one-click presets', async () => {
     })
     .toEqual(['bounce'])
   await panel.getByRole('button', { name: /^Photo Bounce/ }).click()
+})
+
+// The snow formula, mirrored from the shader (effectShader.ts, type 23).
+const pcg = (v: number) => {
+  const s = (Math.imul(v, 747796405) + 2891336453) >>> 0
+  const w = Math.imul(((s >>> ((s >>> 28) + 4)) ^ s) >>> 0, 277803737) >>> 0
+  return ((w >>> 22) ^ w) >>> 0
+}
+const cellRandom = (x: number, y: number, layer: number) => {
+  const h = pcg((x + 4096 + pcg((y + pcg(layer)) >>> 0)) >>> 0)
+  return [0, 8, 16, 24].map((n) => ((h >>> n) & 255) / 255)
+}
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+
+/** How much snow covers a point (GL uv), 0..1, at `beat`. */
+function snowAt(
+  u: number,
+  v: number,
+  aspect: number,
+  beat: number,
+  p: { amount: number; wind: number; beats: number; speed: number },
+): number {
+  const gust = Math.floor(beat / p.beats) % 2 === 0 ? 1 : -1
+  const blown = gust * (1 - 2 * (1 - frac(beat / p.beats)) ** 3)
+  let clear = 1
+  for (let i = 0; i < 13; i++) {
+    const near = i / 12
+    const cells = mix(26, 5, Math.sqrt(near))
+    const rows = Math.max(1, Math.floor(p.speed * mix(0.4, 1, near) * cells * 768 + 0.5))
+    const qy = v * cells + (rows * beat) / 768
+    const row = ((Math.floor(qy) % rows) + rows) % rows
+    const qx =
+      (u - 0.5) * aspect * cells -
+      blown * p.wind * 0.3 * mix(0.4, 1, near) * cells +
+      frac(row * 0.618034 + near * 7.3)
+    const r = cellRandom(Math.floor(qx), row, i)
+    const amount = i % 2 === 0 ? p.amount : clamp01(p.amount * 2 - 1)
+    const here = clamp01((amount * 1.15 - r[3]!) / 0.15)
+    if (here <= 0) continue
+    const flutter = 0.1 * Math.sin(2 * Math.PI * (beat / 4 + r[2]!))
+    const size = (0.07 + 0.08 * r[2]!) * (0.7 + 0.6 * p.amount ** 2) * here
+    const d = Math.hypot(frac(qx) - (0.3 + 0.4 * r[0]! + flutter), frac(qy) - (0.2 + 0.6 * r[1]!))
+    const t = clamp01((d - size) / (size * mix(0.5, 0.1, near) - size))
+    clear *= 1 - t * t * (3 - 2 * t) * mix(0.6, 0.95, near)
+  }
+  return 1 - clear
+}
+
+test('Snow falls and gusts on the beat, from light to heavy', async () => {
+  await sendToOutput(h.control, { type: 'stopAll' })
+  await sendToOutput(h.control, { type: 'setBackground', color: [0, 0, 0] })
+  const { width: W, height: H } = (await readOutput(h.output)).canvas
+  const COLS = 60
+  const ROWS = 30
+  /** Many pixels of one frame, and the beat it was drawn at. */
+  const grab = () =>
+    h.output.evaluate(
+      async ([cols, rows]) => {
+        const o = (
+          globalThis as unknown as {
+            __veejusOutput: {
+              samplePixelWithBeat(
+                x: number,
+                y: number,
+              ): Promise<{ px: number[] | null; beat: number }>
+            }
+          }
+        ).__veejusOutput
+        const all: Promise<{ px: number[] | null; beat: number }>[] = []
+        for (let j = 0; j < rows!; j++)
+          for (let i = 0; i < cols!; i++)
+            all.push(o.samplePixelWithBeat((i + 0.5) / cols!, (j + 0.5) / rows!))
+        const got = await Promise.all(all)
+        return { beat: got[0]!.beat, green: got.map((g) => g.px?.[1] ?? 0) }
+      },
+      [COLS, ROWS],
+    )
+  const show = async (amount: number, wind = 0.8) => {
+    const params = { ...defaultParams('snow'), amount, wind, beats: 1 }
+    const config = emptyFxConfig()
+    config.master.effects.push({ id: 's1', type: 'snow', enabled: true, params })
+    await sendToOutput(h.control, { type: 'setFx', config })
+    await h.output.waitForTimeout(150)
+    return params as unknown as { amount: number; wind: number; beats: number; speed: number }
+  }
+
+  // Every sampled pixel is as snowy as the formula says, at several moments of the gusts.
+  for (const wind of [0.8, 0]) {
+    const p = await show(1, wind)
+    for (let n = 0; n < 4; n++) {
+      const { beat, green } = await grab()
+      let wrong = 0
+      green.forEach((g, k) => {
+        const col = Math.floor((((k % COLS) + 0.5) / COLS) * (W - 1))
+        const row = H - 1 - Math.floor(((Math.floor(k / COLS) + 0.5) / ROWS) * (H - 1))
+        // One pixel of slack: compare with the range of the neighborhood.
+        const near = [-1, 0, 1].flatMap((dx) =>
+          [-1, 0, 1].map((dy) =>
+            snowAt((col + 0.5 + dx) / W, (row + 0.5 + dy) / H, W / H, beat, p),
+          ),
+        )
+        const a = g / 255
+        if (a < Math.min(...near) * 0.85 - 0.06 || a > Math.max(...near) + 0.06) wrong++
+      })
+      expect(wrong).toBeLessThan(green.length * 0.01)
+    }
+    await h.output.waitForTimeout(130)
+  }
+
+  // The intensity slider: none, light, medium, heavy.
+  const covered: number[] = []
+  for (const amount of [0, 0.15, 0.5, 1]) {
+    await show(amount)
+    const { green } = await grab()
+    covered.push(green.filter((g) => g > 40).length / green.length)
+  }
+  expect(covered[0]).toBe(0)
+  expect(covered[1]).toBeGreaterThan(0)
+  expect(covered[2]).toBeGreaterThan(covered[1]! * 2)
+  expect(covered[3]).toBeGreaterThan(covered[2]! * 2)
+  await sendToOutput(h.control, { type: 'setFx', config: emptyFxConfig() })
 })
 
 test('auto-play can put a different photo effect on each still', async () => {

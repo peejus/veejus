@@ -7,6 +7,7 @@ import { BeatPanel } from './BeatPanel'
 import { Mixer, PreviewMonitor } from './LayersPanel'
 import { PadEditor } from './PadEditor'
 import { FxPanel } from './FxPanel'
+import { ShowFx, useShowFx } from './ShowFx'
 import { useFx } from './useFx'
 import { useBlackoutShortcut, useLayers } from './useLayers'
 import { PadGrid } from './PadGrid'
@@ -68,6 +69,7 @@ export function App() {
   const auto = useAutoPlay()
   const cam = useCamera()
   const [view, setView] = useState<View>('show')
+  const showFx = useShowFx()
   useBlackoutShortcut(layers)
   const { setBackground, send } = link
   const [color, setColor] = useState('#000000')
@@ -398,7 +400,11 @@ export function App() {
             role="tab"
             aria-selected={view === 'show'}
             className={view === 'show' ? 'on' : ''}
-            onClick={() => setView('show')}
+            onClick={() => {
+              setView('show')
+              // The camera layers' effects belong to the Live Cam tab.
+              if (context.kind === 'fx') showContext({ kind: 'none' })
+            }}
           >
             Show
           </button>
@@ -512,7 +518,15 @@ export function App() {
       )}
       <RelinkDialog set={set} />
 
-      <div className="workspace">
+      <div className={`workspace${view === 'show' ? ' with-library' : ''}`}>
+        <LibraryPanel
+          hidden={view !== 'show'}
+          library={library}
+          onPlay={playClip}
+          selectedId={selectedClip}
+          onSelect={selectClip}
+          assigned={assigned}
+        />
         <main className="main-area" hidden={view !== 'show'}>
           {library.clips.length === 0 && (
             <QuickStart onImport={importFor} onImportPaths={importPathsFor} />
@@ -550,16 +564,10 @@ export function App() {
             layers={layers}
             fx={fx}
             clips={library.clips}
-            fxOpen={context.kind === 'fx' ? context.scope : null}
-            onFx={toggleFx}
+            fxOpen={showFx.open ? showFx.scope : null}
+            onFx={showFx.reveal}
           />
-          <LibraryPanel
-            library={library}
-            onPlay={playClip}
-            selectedId={selectedClip}
-            onSelect={selectClip}
-            assigned={assigned}
-          />
+          <ShowFx fx={fx} show={showFx} />
         </main>
         {view === 'cam' && (
           <main className="main-area">
@@ -616,8 +624,8 @@ export function App() {
               <div className="context-empty">
                 <h2>Nothing selected</h2>
                 <p className="hint">
-                  Right-click a pad (or ✎) to edit it, press <b>FX</b> on a mixer strip for effects,
-                  or click a library clip to inspect and play it.
+                  Right-click a pad (or ✎) to edit it, or click a library clip to inspect and play
+                  it. Looks and effects are under the mixer.
                 </p>
               </div>
             )}

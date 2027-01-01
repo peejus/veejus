@@ -203,6 +203,7 @@ export function effectIsActive(fx: ResolvedEffect): boolean {
     case 'slice':
     case 'twirl':
     case 'mystify':
+    case 'snow':
     case 'outline':
     case 'silhouette':
     case 'clones':

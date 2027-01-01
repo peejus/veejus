@@ -24,6 +24,7 @@ export const EFFECT_TYPES = [
   'slice',
   'twirl',
   'mystify',
+  'snow',
   // Live Cam: these follow where you are in the picture (the camera's cut-out of you), on any
   // layer. Without the camera finding you they do nothing.
   'outline',
@@ -201,6 +202,18 @@ export const EFFECT_DEFS: Record<EffectType, { label: string; params: ParamSpec[
       p('punch', 'Beat punch', 0, 1, 0.01, 0.6),
     ],
   },
+  // Falling snow over the picture, blown one way and then the other by gusts on the beat.
+  snow: {
+    label: 'Snow',
+    params: [
+      // A few light flakes up to a blizzard.
+      p('amount', 'Intensity (light / heavy)', 0, 1, 0.01, 0.5),
+      // How far a gust carries the flakes; 0 = they fall straight down.
+      p('wind', 'Wind', 0, 1, 0.01, 0.5),
+      p('beats', 'Beats per gust', 0.25, 16, 0.25, 2),
+      p('speed', 'Fall speed (screens per beat)', 0.02, 0.6, 0.01, 0.15),
+    ],
+  },
   outline: {
     label: 'Neon outline (Live Cam)',
     params: [
@@ -375,6 +388,7 @@ export const PRESET_IDS = [
   'photoSlice',
   'photoTwirl',
   'mystify',
+  'snowfall',
   // Live Cam looks.
   'neonDj',
   'ghostTrails',
@@ -408,6 +422,7 @@ export const PRESET_LABELS: Record<PresetId, { label: string; hint: string }> = 
   photoSlice: { label: 'Photo Slice', hint: 'Strips slide apart on the beat' },
   photoTwirl: { label: 'Photo Twirl', hint: 'Twists on the beat and unwinds' },
   mystify: { label: 'Mystify', hint: 'Bouncing color lines that jump on the beat' },
+  snowfall: { label: 'Snowfall', hint: 'Falling snow, blown about by gusts on the beat' },
   neonDj: { label: 'Neon Outline', hint: 'A glowing outline around you that flares on the beat' },
   ghostTrails: { label: 'Ghost Trails', hint: 'Your movements leave fading copies behind' },
   shadowDj: { label: 'Shadow', hint: 'You become a black silhouette with a colored edge' },
@@ -480,6 +495,8 @@ export function presetItems(id: PresetId, prefix: string): FxChain {
       return { effects: [fx(1, 'twirl', {})], mods: [] }
     case 'mystify':
       return { effects: [fx(1, 'mystify', {})], mods: [] }
+    case 'snowfall':
+      return { effects: [fx(1, 'snow', {})], mods: [] }
     case 'neonDj':
       return { effects: [fx(1, 'outline', {})], mods: [] }
     case 'ghostTrails':
