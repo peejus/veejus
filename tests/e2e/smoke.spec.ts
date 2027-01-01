@@ -155,6 +155,11 @@ test('output can be sent to another display and back', async () => {
     .click()
   await expect(rows.filter({ hasText: homeLabel })).toHaveClass('current')
   await expect(control.getByTestId('output-fullscreen')).toHaveText('yes')
+
+  // And straight out again, still fullscreen.
+  await rows.getByRole('button', { name: 'Send output here' }).first().click()
+  await expect(rows.filter({ hasText: homeLabel })).not.toHaveClass('current')
+  await expect(control.getByTestId('output-fullscreen')).toHaveText('yes')
   await control.getByTestId('setup-drawer').getByRole('button', { name: 'Exit fullscreen' }).click()
   await expect(control.getByTestId('output-fullscreen')).toHaveText('no')
 })

@@ -2111,3 +2111,8 @@ Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradati
 
 - Setup → Output → Picture → Shape has **Auto (match each photo)**: every screen-filling clip (or half-screen pad) is shown whole at the largest size that fits, overriding its own fit (`effectiveFit` in `shared/output.ts`, applied in `ClipLayer`). It works per clip, so layers with different shapes don't affect each other, and changing photos never reallocates render targets.
 - Stickers and corner placements keep their size, and the Live Cam keeps its own fit. The fit settings say when Auto overrides them.
+
+## Fullscreen kept when switching displays (1.6.1, 2026-12-31)
+
+- **Send output here** while fullscreen could leave the output on the old display, or drop out of fullscreen. macOS holds the window on its old display for a moment after leaving fullscreen, and can turn a fullscreen change down without saying so.
+- `src/main/fullscreen.ts` now checks that the window landed and that fullscreen took, and tries again if not. A newer request (Esc, for one) wins over the retries.
