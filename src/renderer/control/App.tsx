@@ -6,6 +6,7 @@ import { NUDGE_MS } from '@shared/beat'
 import { BeatPanel } from './BeatPanel'
 import { Mixer, PreviewMonitor } from './LayersPanel'
 import { PadEditor } from './PadEditor'
+import { AutoShapeContext } from './AutoShapeNote'
 import { FxPanel } from './FxPanel'
 import { ShowFx, useShowFx } from './ShowFx'
 import { useFx } from './useFx'
@@ -587,49 +588,51 @@ export function App() {
             audioState={audio.status.state}
             onAudioSetup={() => openSetup('audio')}
           />
-          <section className="panel context-panel" data-testid="context-panel">
-            {context.kind !== 'none' && (
-              <button
-                className="close"
-                aria-label="Close panel"
-                onClick={() => showContext({ kind: 'none' })}
-              >
-                ✕
-              </button>
-            )}
-            {context.kind === 'pad' && sel ? (
-              <PadEditor pads={pads} clips={library.clips} />
-            ) : context.kind === 'fx' ? (
-              <FxPanel fx={fx} scope={context.scope} />
-            ) : context.kind === 'auto' ? (
-              <AutoPlayPanel
-                auto={auto}
-                status={pads.runtime?.auto ?? null}
-                clips={library.clips}
-                bpm={beat.state?.bpm ?? null}
-                audioOn={audio.status.state === 'running'}
-                onToggle={toggleAuto}
-                onImport={importFor}
-              />
-            ) : context.kind === 'clip' && clip ? (
-              <ClipInspector
-                clip={clip}
-                settings={layerSettings}
-                onChange={changeLayerSettings}
-                library={library}
-                onPlay={playClip}
-                onStop={() => send({ type: 'stopClip' })}
-              />
-            ) : (
-              <div className="context-empty">
-                <h2>Nothing selected</h2>
-                <p className="hint">
-                  Right-click a pad (or ✎) to edit it, or click a library clip to inspect and play
-                  it. Looks and effects are under the mixer.
-                </p>
-              </div>
-            )}
-          </section>
+          <AutoShapeContext.Provider value={outputOptions.aspect === 'auto'}>
+            <section className="panel context-panel" data-testid="context-panel">
+              {context.kind !== 'none' && (
+                <button
+                  className="close"
+                  aria-label="Close panel"
+                  onClick={() => showContext({ kind: 'none' })}
+                >
+                  ✕
+                </button>
+              )}
+              {context.kind === 'pad' && sel ? (
+                <PadEditor pads={pads} clips={library.clips} />
+              ) : context.kind === 'fx' ? (
+                <FxPanel fx={fx} scope={context.scope} />
+              ) : context.kind === 'auto' ? (
+                <AutoPlayPanel
+                  auto={auto}
+                  status={pads.runtime?.auto ?? null}
+                  clips={library.clips}
+                  bpm={beat.state?.bpm ?? null}
+                  audioOn={audio.status.state === 'running'}
+                  onToggle={toggleAuto}
+                  onImport={importFor}
+                />
+              ) : context.kind === 'clip' && clip ? (
+                <ClipInspector
+                  clip={clip}
+                  settings={layerSettings}
+                  onChange={changeLayerSettings}
+                  library={library}
+                  onPlay={playClip}
+                  onStop={() => send({ type: 'stopClip' })}
+                />
+              ) : (
+                <div className="context-empty">
+                  <h2>Nothing selected</h2>
+                  <p className="hint">
+                    Right-click a pad (or ✎) to edit it, or click a library clip to inspect and play
+                    it. Looks and effects are under the mixer.
+                  </p>
+                </div>
+              )}
+            </section>
+          </AutoShapeContext.Provider>
         </aside>
 
         <SetupDrawer

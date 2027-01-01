@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEGRADE_AFTER_MS, MAX_LEVEL, RECOVER_AFTER_MS, Watchdog } from '@core/watchdog'
-import { pictureLayout } from '@shared/output'
+import { effectiveFit, pictureLayout } from '@shared/output'
+import { FIT_MODES } from '@shared/protocol'
 import {
   SET_FORMAT,
   SET_VERSION,
@@ -115,6 +116,17 @@ describe('picture layout (letterbox and resolution)', () => {
       width: 1080,
       height: 608,
     })
+  })
+
+  it('auto uses the whole window, and shows every clip whole whatever its fit', () => {
+    expect(pictureLayout(1920, 1080, { aspect: 'auto', resolution: 'native' })).toEqual(
+      pictureLayout(1920, 1080, { aspect: 'fill', resolution: 'native' }),
+    )
+    for (const fit of FIT_MODES) {
+      expect(effectiveFit('auto', fit)).toBe('contain')
+      expect(effectiveFit('fill', fit)).toBe(fit)
+      expect(effectiveFit('4:3', fit)).toBe(fit)
+    }
   })
 
   it('caps the render size but never upscales it', () => {

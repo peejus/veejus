@@ -1,10 +1,17 @@
 /** Output picture options (Phase 8): render resolution and aspect-ratio letterbox. */
 
-/** `fill` uses the whole output window; the others letterbox (black bars) to that shape. */
-export const ASPECTS = ['fill', '16:9', '4:3', '1:1', '9:16'] as const
+import type { FitMode } from './protocol'
+
+/**
+ * `fill` uses the whole output window. `auto` does too, and shows each photo, GIF and video in
+ * its own shape: whole, as large as fits (see `effectiveFit`). The others letterbox (black
+ * bars) to that shape.
+ */
+export const ASPECTS = ['fill', 'auto', '16:9', '4:3', '1:1', '9:16'] as const
 export type Aspect = (typeof ASPECTS)[number]
 export const ASPECT_LABELS: Record<Aspect, string> = {
   fill: 'Fill the screen',
+  auto: 'Auto (match each photo)',
   '16:9': '16:9 (widescreen)',
   '4:3': '4:3',
   '1:1': '1:1 (square)',
@@ -40,7 +47,15 @@ export function isOutputOptions(v: unknown): v is OutputOptions {
   )
 }
 
-const ASPECT_RATIO: Record<Exclude<Aspect, 'fill'>, number> = {
+/**
+ * How a screen-filling clip is fitted. In the auto shape every clip is shown whole at the
+ * largest size that fits, whatever its own fit says, so nothing is cropped or stretched.
+ */
+export function effectiveFit(aspect: Aspect, fit: FitMode): FitMode {
+  return aspect === 'auto' ? 'contain' : fit
+}
+
+const ASPECT_RATIO: Record<Exclude<Aspect, 'fill' | 'auto'>, number> = {
   '16:9': 16 / 9,
   '4:3': 4 / 3,
   '1:1': 1,
@@ -68,7 +83,7 @@ export function pictureLayout(windowW: number, windowH: number, o: OutputOptions
   const h = Math.max(1, windowH)
   let vw = w
   let vh = h
-  if (o.aspect !== 'fill') {
+  if (o.aspect !== 'fill' && o.aspect !== 'auto') {
     const r = ASPECT_RATIO[o.aspect]
     if (w / h > r) vw = Math.round(h * r)
     else vh = Math.round(w / r)

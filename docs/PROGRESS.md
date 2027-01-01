@@ -2106,3 +2106,8 @@ Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradati
 - Its right edge resizes it (mouse, or the arrow keys when focused) and **◂** folds it to a rail. Both are remembered (`useLibraryColumn.ts`, which replaces the height grip and Expand). Files can be dropped on the rail too.
 - The library is hidden in the Live Cam tab. The mixer's compact layout now follows the width of its own column instead of the window's.
 - The control window opens larger where the screen has room (up to 1480×900).
+
+## Auto picture shape (1.6.0, 2026-12-31)
+
+- Setup → Output → Picture → Shape has **Auto (match each photo)**: every screen-filling clip (or half-screen pad) is shown whole at the largest size that fits, overriding its own fit (`effectiveFit` in `shared/output.ts`, applied in `ClipLayer`). It works per clip, so layers with different shapes don't affect each other, and changing photos never reallocates render targets.
+- Stickers and corner placements keep their size, and the Live Cam keeps its own fit. The fit settings say when Auto overrides them.
