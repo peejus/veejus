@@ -23,6 +23,9 @@ const MEDIA_TYPES: Record<string, MediaType> = {
   jpeg: { kind: 'image', mime: 'image/jpeg' },
 }
 
+/** Extensions Veejus imports, lower case. */
+export const SUPPORTED_EXTENSIONS: readonly string[] = Object.keys(MEDIA_TYPES)
+
 export function extensionOf(path: string): string {
   const base = path.split(/[\\/]/).pop() ?? ''
   const dot = base.lastIndexOf('.')

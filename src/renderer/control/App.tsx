@@ -276,6 +276,8 @@ export function App() {
       const scope = CAMERA_PRESETS[look]
       if (scope) fx.togglePreset(scope, look)
     },
+    cutCamera: cam.cut,
+    toggleCameraSwitching: () => cam.setSwitching({ enabled: !cam.config.switching.enabled }),
   }
   const padLeds = useMemo<PadLeds>(
     () => ({
@@ -411,9 +413,9 @@ export function App() {
             Live Cam
             {cam.config.enabled && (
               <span
-                className={`cam-dot ${cam.status.state}`}
+                className={`cam-dot ${cam.showing.state}`}
                 data-testid="cam-dot"
-                aria-label={`camera ${cam.status.state}`}
+                aria-label={`camera ${cam.showing.state}`}
               />
             )}
           </button>

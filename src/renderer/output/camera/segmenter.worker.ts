@@ -31,11 +31,24 @@ async function create(base: string, delegate: 'GPU' | 'CPU'): Promise<ImageSegme
   })
 }
 
+/** The first run is slow (it compiles the model for the GPU): do it before saying we're ready. */
+async function warmUp(s: ImageSegmenter): Promise<void> {
+  const blank = await createImageBitmap(new ImageData(256, 144))
+  lastTs = 0
+  try {
+    s.segmentForVideo(blank, lastTs, () => {})
+  } finally {
+    blank.close()
+  }
+}
+
 async function init(base: string): Promise<void> {
   let firstError: unknown = null
   for (const delegate of ['GPU', 'CPU'] as const) {
     try {
-      segmenter = await create(base, delegate)
+      const made = await create(base, delegate)
+      await warmUp(made)
+      segmenter = made
       post({ type: 'ready', delegate })
       return
     } catch (err) {

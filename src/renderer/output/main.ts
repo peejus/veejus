@@ -51,8 +51,7 @@ import {
   maskEdges,
   type CameraLayerId,
 } from '@shared/camera'
-import { CameraSource } from './camera/cameraSource'
-import { Segmenter } from './camera/segmenter'
+import { CameraRig } from './camera/cameraRig'
 import type { CameraDraw, StageTexture } from './stage'
 
 const bridge = (window as unknown as { veejus: OutputBridge }).veejus
@@ -259,17 +258,18 @@ const audio = new AudioEngine({
 
 // ---- live camera ---------------------------------------------------------------
 
-const camera = new CameraSource(stage, {
-  onStatus: (status) => {
-    // A camera (re)starting: the old mask doesn't fit the new picture.
-    if (status.state === 'starting') seg.reset()
-    bridge.sendToControl({ type: 'cameraStatus', status })
-  },
+const rig = new CameraRig(stage, {
+  onStatus: (input, status) => bridge.sendToControl({ type: 'cameraStatus', input, status }),
   onDevices: (devices) => bridge.sendToControl({ type: 'cameraDevices', devices }),
+  onProgram: (program) => bridge.sendToControl({ type: 'cameraProgram', program }),
+  onThumb: (thumb) => bridge.sendToControl({ type: 'cameraThumb', ...thumb }),
 })
-// (The camera reports status only after it starts, so `seg` exists by then.)
-const seg = new Segmenter(stage, (s) => camera.setSeparation(s))
-let lastFedSeq = -1
+/** The camera showing, and the person finder working for it (updated each frame). */
+let camera = rig.camera
+let seg = rig.seg
+/** Recent camera changes: the beat each landed on, and what was ready to draw (tests). */
+const cuts: { input: number; beat: number; hadMask: boolean; hadPicture: boolean }[] = []
+let lastShown = 1
 
 /** What each camera layer did on the last frame (tests and diagnostics). */
 interface CamLayerDebug {
@@ -285,33 +285,11 @@ const camDebug: Record<CameraLayerId, CamLayerDebug> = {
 /** This frame's camera picture and person mask (null: the camera isn't showing anything). */
 let camFrame: { tex: StageTexture; mask: StageTexture | null } | null = null
 
-/** Run the segmenter while it's needed, and feed it new camera frames. */
-function updateSegmenter(now: number): void {
-  const c = camera.currentConfig
-  const running = camera.currentStatus.state === 'running'
-  // While a lost camera's last frame fades out, its last mask stays too.
-  const want = c.enabled && c.separation === 'person' && (running || camera.fading)
-  if (want && !seg.running) seg.start()
-  else if (!want && seg.running) seg.stop()
-  if (!want || !running) return
-  seg.smoothing = c.mask.smoothing
-  // Buffering: feed the newest copied frame, so each mask names the exact frame it came from.
-  const buffered = camera.newestBuffered
-  const frameSeq = buffered ? buffered.seq : camera.frameSeq
-  const source = buffered ? buffered.bitmap : camera.element
-  if (seg.feed(source, frameSeq, frameSeq !== lastFedSeq, now)) lastFedSeq = frameSeq
-}
-
-/** Whether the camera keeps recent frames: for a delay, or to line the picture up with the cut-out. */
-function cameraBuffers(): boolean {
-  const c = camera.currentConfig
-  return c.enabled && (c.delayMs > 0 || (c.separation === 'person' && c.syncMask))
-}
-
 function prepareCamera(): void {
   camFrame = null
+  camera = rig.camera
+  seg = rig.seg
   const c = camera.currentConfig
-  camera.setBuffering(cameraBuffers())
   if (!c.enabled) return
   // The mask first: with sync on, the picture shown is the frame that mask was made from.
   const mask = c.separation === 'person' ? seg.maskTexture() : null
@@ -712,7 +690,9 @@ bridge.onControlMessage((msg) => {
       const cur = layers[PREVIEW_LAYER].current
       if (cur?.started) bridge.sendToControl({ type: 'clipStarted', id: cur.id, waitFrames: 0 })
       bridge.sendToControl({ type: 'audioStatus', status: audio.currentStatus })
-      bridge.sendToControl({ type: 'cameraStatus', status: camera.currentStatus })
+      for (const [input, status] of rig.statuses())
+        bridge.sendToControl({ type: 'cameraStatus', input, status })
+      rig.sendProgram(true)
       sendBeatState()
       sendTriggerState()
       sendLayerState(true)
@@ -741,10 +721,16 @@ bridge.onControlMessage((msg) => {
       void audio.listDevices()
       break
     case 'setCamera':
-      camera.setConfig(msg.config)
+      rig.setConfig(msg.config)
       break
     case 'requestCameraDevices':
-      void camera.listDevices()
+      rig.refreshDevices()
+      break
+    case 'cutCamera':
+      rig.cut(msg.input)
+      break
+    case 'setCameraThumbs':
+      rig.thumbsEnabled = msg.enabled
       break
   }
 })
@@ -810,7 +796,7 @@ function cameraOverlayText(): string {
           ? `finding you: ${sep.fps ?? 0}/s, ${sep.ms ?? '?'} ms (${sep.delegate})`
           : `finding you: ${sep.state}${sep.error ? `: ${sep.error}` : ''}`
   return (
-    `camera ${st.label} ${st.width}x${st.height} @ ${st.fps ?? '?'} fps\n` +
+    `camera ${rig.program.active}: ${st.label} ${st.width}x${st.height} @ ${st.fps ?? '?'} fps\n` +
     `       ${sepText}; room ${CAMERA_SLOT_LABELS[c.bg.slot].toLowerCase()}, ` +
     `you ${CAMERA_SLOT_LABELS[c.fg.slot].toLowerCase()}\n`
   )
@@ -852,20 +838,17 @@ function applyDegradeLevel(level: number): void {
   watchdog.level = level
   stage.setRenderScale(level >= 3 ? DEGRADED_RENDER_SCALE : 1)
   // Finding you eases off before the picture is rendered smaller.
-  seg.maxPerSecond = SEGMENT_RATE_BY_LEVEL[Math.min(level, SEGMENT_RATE_BY_LEVEL.length - 1)]!
+  rig.thumbsPaused = level >= 1
+  rig.maskRate = SEGMENT_RATE_BY_LEVEL[Math.min(level, SEGMENT_RATE_BY_LEVEL.length - 1)]!
   bridge.sendToControl({ type: 'health', health: health() })
 }
 
 function health(): OutputHealth {
   // Render targets dominate GPU memory; clip textures add one frame per layer.
-  const cam = camera.size
-  const clipBytes = LAYER_IDS.reduce(
-    (n, id) => {
-      const c = layers[id].current?.clip
-      return n + (c ? c.width * c.height * 4 : 0)
-    },
-    cam.width * cam.height * 4,
-  )
+  const clipBytes = LAYER_IDS.reduce((n, id) => {
+    const c = layers[id].current?.clip
+    return n + (c ? c.width * c.height * 4 : 0)
+  }, rig.textureBytes)
   return {
     level: watchdog.level,
     gpuMB: Math.round((stage.targetBytes + clipBytes) / (1024 * 1024)),
@@ -900,8 +883,13 @@ function frame(now: number): void {
   const takeover = takeoverActive()
   const pauseBelow = takeover && layersConfig.takeoverMode === 'pause'
   stage.beginFrame(background)
-  updateSegmenter(now)
+  rig.update(now, fxBeat, beat.clock.beatsPerMs)
   prepareCamera()
+  if (rig.program.active !== lastShown) {
+    lastShown = rig.program.active
+    cuts.push({ input: lastShown, beat: fxBeat, hadMask: !!camFrame?.mask, hadPicture: !!camFrame })
+    if (cuts.length > 50) cuts.shift()
+  }
   drawYouMask()
   drawCameraAt(null, takeover, fxBeat)
   for (const id of LAYER_IDS) {
@@ -1069,13 +1057,24 @@ function frame(now: number): void {
         maskSize: seg.lastMaskSize,
         hasMask: !!camFrame?.mask,
         youDrawn: stage.youDrawn,
-        maskRateCap: seg.maxPerSecond,
+        maskRateCap: rig.maskRate,
         buffered: camera.bufferedCount,
         shownSeq: camera.shownSeq,
         maskSeq: seg.maskSeq,
         frameSeq: camera.frameSeq,
         fade: camera.fade(),
         retries: camera.retries,
+        program: rig.program,
+        cameras: Object.fromEntries(
+          rig
+            .statuses()
+            .map(([input, status]) => [
+              input,
+              { status, mirror: rig.source(input)!.currentConfig.mirror },
+            ]),
+        ),
+        finders: rig.finderInputs,
+        cuts: [...cuts],
       },
       current: cur
         ? {
@@ -1104,7 +1103,8 @@ function frame(now: number): void {
       pixelRequests.push({ fx, fy, resolve: (px, beat) => resolve({ px, beat }) }),
     ),
   /** Act as if the camera had been unplugged (tests). */
-  simulateCameraLoss: () => camera.simulateLoss(),
+  simulateCameraLoss: (input?: number) =>
+    (input === undefined ? camera : rig.source(input))?.simulateLoss(),
   /** Force a degradation level (tests); null hands control back to the watchdog. */
   setDegradeLevel: (level: number | null) => {
     watchdogPinned = level !== null

@@ -1,12 +1,14 @@
-// Photos drop helper (macOS only): receives the real video when a video is dragged in from
-// the Photos app.
+// Photos drop helper (macOS only): receives the real file when a video or an edited photo is
+// dragged in from the Photos app.
 //
-// Photos puts two things on the drag pasteboard for a video: a file promise for the original
-// movie, and a file URL to a JPEG preview frame. Chromium only reads file URLs, so without this
-// module a dropped video arrives as that preview and imports as a still. A file promise can only
-// be redeemed by the drop target while the drop is being performed, so this module hooks
-// performDragOperation: on Chromium's drop target (WebContentsViewCocoa), asks Photos to write
-// each promised movie into a fresh folder, and reports progress to JavaScript:
+// Photos puts two things on the drag pasteboard: a file promise for an export, and a file URL to
+// a file inside the Photos library. Chromium only reads file URLs, so without this module:
+//   - a video arrives as a JPEG preview frame and imports as a still;
+//   - an edited (e.g. cropped) photo arrives as a HEIC render, which Veejus can't import.
+// A file promise can only be redeemed by the drop target while the drop is being performed, so
+// this module hooks performDragOperation: on Chromium's drop target (WebContentsViewCocoa), asks
+// Photos to write each promised movie, and each promised image whose library file isn't
+// importable, into a fresh folder, and reports progress to JavaScript:
 //
 //   { type: 'promised', token, previewPath, fileType }   during the drop (main thread)
 //   { type: 'received', token, path }                    once Photos has written the movie
@@ -33,6 +35,8 @@ struct Event {
 napi_threadsafe_function g_tsfn = nullptr;
 NSString *g_destination = nil;
 NSOperationQueue *g_queue = nil;
+/** Lower-case extensions Veejus imports itself; an image whose library file has one is left alone. */
+NSSet<NSString *> *g_importable = nil;
 IMP g_originalPerform = nullptr;
 
 std::string str(NSString *s) { return s ? std::string(s.UTF8String ?: "") : std::string(); }
@@ -69,14 +73,21 @@ void emit(Event *ev) {
     delete ev;
 }
 
-bool isMovie(NSString *identifier) {
+bool conformsTo(NSString *identifier, UTType *to) {
   if (!identifier) return false;
   UTType *type = [UTType typeWithIdentifier:identifier];
-  return type && [type conformsToType:UTTypeMovie];
+  return type && [type conformsToType:to];
 }
 
-/** Start receiving every promised movie on the dragging pasteboard. */
-void receivePromisedMovies(id<NSDraggingInfo> info) {
+/** Redeem a promise for every movie, and for an image only when its library file won't import. */
+bool shouldReceive(NSString *fileType, NSString *previewPath) {
+  if (conformsTo(fileType, UTTypeMovie)) return true;
+  if (!conformsTo(fileType, UTTypeImage)) return false;
+  return ![g_importable containsObject:previewPath.pathExtension.lowercaseString];
+}
+
+/** Start receiving the promised files Veejus needs from the dragging pasteboard. */
+void receivePromisedFiles(id<NSDraggingInfo> info) {
   if (!g_destination) return;
   NSPasteboard *pb = [info draggingPasteboard];
   NSArray<NSString *> *promiseTypes = [NSFilePromiseReceiver readableDraggedTypes];
@@ -92,11 +103,10 @@ void receivePromisedMovies(id<NSDraggingInfo> info) {
   for (NSUInteger i = 0; i < count; i++) {
     NSFilePromiseReceiver *receiver = receivers[i];
     NSString *fileType = receiver.fileTypes.firstObject;
-    if (!isMovie(fileType)) continue;
     NSString *urlString = [promiseItems[i] stringForType:NSPasteboardTypeFileURL];
     NSString *previewPath = urlString ? [NSURL URLWithString:urlString].path : nil;
-    // Without a preview file the renderer gets nothing to import, so there is nothing to swap.
-    if (previewPath.length == 0) continue;
+    // Without a library file the renderer gets nothing to import, so there is nothing to swap.
+    if (previewPath.length == 0 || !shouldReceive(fileType, previewPath)) continue;
 
     NSString *token = [NSUUID UUID].UUIDString;
     NSString *dir = [g_destination stringByAppendingPathComponent:token];
@@ -125,7 +135,7 @@ void receivePromisedMovies(id<NSDraggingInfo> info) {
 
 BOOL performDragOperationHook(id self, SEL cmd, id<NSDraggingInfo> info) {
   @try {
-    receivePromisedMovies(info);
+    receivePromisedFiles(info);
   } @catch (NSException *) {
     // Never let this break a drop; the preview still imports as before.
   }
@@ -138,10 +148,13 @@ napi_value throwError(napi_env env, const char *message) {
   return nullptr;
 }
 
-/** install(destinationDir: string, onEvent: (event) => void): void. Call once. */
+/**
+ * install(destinationDir: string, onEvent: (event) => void, importableExtensions?: string[]).
+ * Call once.
+ */
 napi_value Install(napi_env env, napi_callback_info cbinfo) {
-  size_t argc = 2;
-  napi_value argv[2];
+  size_t argc = 3;
+  napi_value argv[3];
   napi_get_cb_info(env, cbinfo, &argc, argv, nullptr, nullptr);
   if (argc < 2) return throwError(env, "install(destinationDir, onEvent) needs two arguments");
   if (g_tsfn) return throwError(env, "Photos drop helper is already installed");
@@ -164,6 +177,21 @@ napi_value Install(napi_env env, napi_callback_info cbinfo) {
     return throwError(env, "Could not create the event callback");
   napi_unref_threadsafe_function(env, g_tsfn); // don't keep the process alive
 
+  NSMutableSet<NSString *> *importable = [NSMutableSet set];
+  bool isArray = false;
+  if (argc >= 3 && napi_is_array(env, argv[2], &isArray) == napi_ok && isArray) {
+    uint32_t n = 0;
+    napi_get_array_length(env, argv[2], &n);
+    for (uint32_t i = 0; i < n; i++) {
+      napi_value el;
+      char buf[32];
+      size_t got = 0;
+      if (napi_get_element(env, argv[2], i, &el) == napi_ok &&
+          napi_get_value_string_utf8(env, el, buf, sizeof buf, &got) == napi_ok)
+        [importable addObject:[NSString stringWithUTF8String:buf].lowercaseString];
+    }
+  }
+  g_importable = importable;
   g_destination = [NSString stringWithUTF8String:dest.c_str()];
   g_queue = [[NSOperationQueue alloc] init];
 

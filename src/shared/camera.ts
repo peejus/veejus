@@ -159,6 +159,65 @@ export const CAMERA_LAYER_NAMES: Record<CameraLayerId, string> = {
   camBg: 'Cam: room',
 }
 
+// ---- Several cameras ------------------------------------------------------------
+
+/** At most this many cameras, camera 1 included. */
+export const MAX_CAMERAS = 5
+/** Camera numbers: 1 is the main camera; 2..5 are added ones and keep their number for life. */
+export const EXTRA_INPUTS = [2, 3, 4, 5] as const
+
+/**
+ * A camera beyond the first (a view of the crowd, say). Resolution, fit, delay, mask, key and
+ * both layers' mix are shared by every camera, so effects and looks carry on across a cut.
+ */
+export interface ExtraCamera {
+  /** Its number, 2..5. */
+  input: number
+  deviceId: string
+  deviceLabel: string | null
+  mirror: boolean
+  separation: Separation
+}
+
+/** How often to change cameras, in beats (a bar is 4). */
+export const SWITCH_BEATS = [1, 2, 4, 8, 16, 32] as const
+export type SwitchBeats = (typeof SWITCH_BEATS)[number]
+export const SWITCH_BEATS_LABELS: Record<SwitchBeats, string> = {
+  1: 'Every beat',
+  2: 'Every 2 beats',
+  4: 'Every bar',
+  8: 'Every 2 bars',
+  16: 'Every 4 bars',
+  32: 'Every 8 bars',
+}
+export const SWITCH_ORDERS = ['inOrder', 'shuffle'] as const
+export type SwitchOrder = (typeof SWITCH_ORDERS)[number]
+
+/** Changing cameras on the beat by itself. */
+export interface CameraSwitching {
+  enabled: boolean
+  everyBeats: SwitchBeats
+  order: SwitchOrder
+  /** Cameras left out of it (they can still be cut to by hand). */
+  skip: number[]
+}
+
+export const DEFAULT_SWITCHING: CameraSwitching = {
+  enabled: false,
+  everyBeats: 4,
+  order: 'inOrder',
+  skip: [],
+}
+
+/** Which camera is showing, and which one is up next (null: nothing is due). */
+export interface CameraProgram {
+  active: number
+  next: number | null
+}
+
+/** Small pictures of each camera for the control window, per side at most. */
+export const CAMERA_THUMB_MAX_SIDE = 320
+
 export interface CameraConfig {
   /** Capturing. Starts off: the camera light never comes on unasked. */
   enabled: boolean
@@ -185,6 +244,9 @@ export interface CameraConfig {
   fg: CameraLayerConfig
   /** The room behind you; with separation off, the whole picture. */
   bg: RoomLayerConfig
+  /** Cameras 2..5. The capture settings above belong to camera 1. */
+  extras: ExtraCamera[]
+  switching: CameraSwitching
 }
 
 export const DEFAULT_CAMERA_CONFIG: CameraConfig = {
@@ -211,6 +273,37 @@ export const DEFAULT_CAMERA_CONFIG: CameraConfig = {
     color: [0, 0, 0],
     blur: 0.5,
   },
+  extras: [],
+  switching: DEFAULT_SWITCHING,
+}
+
+/** The camera numbers in use, in order. */
+export function cameraInputs(config: CameraConfig): number[] {
+  return [1, ...config.extras.map((e) => e.input)].sort((a, b) => a - b)
+}
+
+/** The lowest free camera number, or null when there are already MAX_CAMERAS. */
+export function freeInput(config: CameraConfig): number | null {
+  return EXTRA_INPUTS.find((n) => !config.extras.some((e) => e.input === n)) ?? null
+}
+
+/** The settings camera `input` runs with: the shared ones plus its own, or null if it's gone. */
+export function configForInput(config: CameraConfig, input: number): CameraConfig | null {
+  if (input === 1) return config
+  const extra = config.extras.find((e) => e.input === input)
+  if (!extra) return null
+  const { deviceId, deviceLabel, mirror, separation } = extra
+  // A room fill (nothing, or a color) is there to stand you on its own. A camera that isn't
+  // separated would vanish behind it, so it shows its picture.
+  const hidden = separation === 'off' && (config.bg.fill === 'none' || config.bg.fill === 'color')
+  return {
+    ...config,
+    deviceId,
+    deviceLabel,
+    mirror,
+    separation,
+    bg: hidden ? { ...config.bg, fill: 'camera' } : config.bg,
+  }
 }
 
 // ---- Status -------------------------------------------------------------------
@@ -260,6 +353,32 @@ export function pickCamera(devices: CameraDevice[], config: CameraConfig): strin
   return null
 }
 
+/**
+ * The device for each of several cameras, never giving one device to two of them: ids first,
+ * then names (two cameras of the same model share a name). null = not connected, or for
+ * camera 1, the system default.
+ */
+export function assignCameras(
+  devices: CameraDevice[],
+  wanted: readonly Pick<CameraConfig, 'deviceId' | 'deviceLabel'>[],
+): (string | null)[] {
+  const used = new Set<string>()
+  const out = wanted.map((w) => {
+    if (!w.deviceId || used.has(w.deviceId)) return null
+    if (!devices.some((d) => d.deviceId === w.deviceId)) return null
+    used.add(w.deviceId)
+    return w.deviceId
+  })
+  wanted.forEach((w, i) => {
+    if (out[i] !== null || !w.deviceLabel) return
+    const d = devices.find((x) => x.label === w.deviceLabel && !used.has(x.deviceId))
+    if (!d) return
+    used.add(d.deviceId)
+    out[i] = d.deviceId
+  })
+  return out
+}
+
 // ---- Guards -----------------------------------------------------------------
 
 type Obj = Record<string, unknown>
@@ -301,6 +420,44 @@ export function isMaskSettings(v: unknown): v is MaskSettings {
   )
 }
 
+const isInput = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_CAMERAS
+export const isCameraInput = isInput
+
+function isExtraCameras(v: unknown): v is ExtraCamera[] {
+  return (
+    Array.isArray(v) &&
+    v.length < MAX_CAMERAS &&
+    v.every(
+      (e) =>
+        isObj(e) &&
+        isInput(e.input) &&
+        e.input !== 1 &&
+        isShortString(e.deviceId) &&
+        (e.deviceLabel === null || isShortString(e.deviceLabel)) &&
+        isBool(e.mirror) &&
+        SEPARATIONS.includes(e.separation as Separation),
+    ) &&
+    new Set(v.map((e: ExtraCamera) => e.input)).size === v.length
+  )
+}
+
+function isCameraSwitching(v: unknown): v is CameraSwitching {
+  return (
+    isObj(v) &&
+    isBool(v.enabled) &&
+    SWITCH_BEATS.includes(v.everyBeats as SwitchBeats) &&
+    SWITCH_ORDERS.includes(v.order as SwitchOrder) &&
+    Array.isArray(v.skip) &&
+    v.skip.length <= MAX_CAMERAS &&
+    v.skip.every(isInput)
+  )
+}
+
+export function isCameraProgram(v: unknown): v is CameraProgram {
+  return isObj(v) && isInput(v.active) && (v.next === null || isInput(v.next))
+}
+
 export function isCameraConfig(v: unknown): v is CameraConfig {
   return (
     isObj(v) &&
@@ -316,7 +473,9 @@ export function isCameraConfig(v: unknown): v is CameraConfig {
     isBool(v.syncMask) &&
     inRange(v.delayMs, 0, MAX_CAMERA_DELAY_MS) &&
     isCameraLayerConfig(v.fg) &&
-    isRoomLayerConfig(v.bg)
+    isRoomLayerConfig(v.bg) &&
+    isExtraCameras(v.extras) &&
+    isCameraSwitching(v.switching)
   )
 }
 
@@ -338,7 +497,7 @@ export function readCameraConfig(v: unknown): CameraConfig | null {
     }
     return isCameraConfig(upgraded) ? upgraded : null
   }
-  // Phase B settings (you / room, before sync and delay): the newer settings take defaults.
+  // Sets from before sync and delay, or before several cameras: the newer settings take defaults.
   if (!isObj(v.fg) || !isObj(v.bg)) return null
   const filled = { ...DEFAULT_CAMERA_CONFIG, ...v }
   return isCameraConfig(filled) ? filled : null

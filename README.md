@@ -34,28 +34,28 @@ On a Mac, double-click **`Start-Veejus.command`** instead (same behaviour; `./St
 
 ## Commands
 
-| Command                     | What it does                                                                                  |
-| --------------------------- | --------------------------------------------------------------------------------------------- |
-| `npm run dev`               | Start the app with hot reload (control window + output window)                                |
-| `npm run build`             | Production build into `out/`                                                                  |
-| `npm run preview`           | Run the production build                                                                      |
-| `npm test`                  | Unit tests (Vitest), then build + end-to-end tests (Playwright)                               |
-| `npm run test:unit`         | Unit tests only                                                                               |
-| `npm run test:e2e`          | Build, then end-to-end tests that launch the real app                                         |
-| `npm run typecheck`         | TypeScript checks for main/preload and renderer code                                          |
-| `npm run lint`              | ESLint                                                                                        |
-| `npm run format`            | Prettier                                                                                      |
-| `npm run fixtures`          | Regenerate the small committed test media in `fixtures/media`                                 |
-| `npm run fixtures:stress`   | Generate 50 clips in `fixtures/stress` for the stress test                                    |
-| `npm run fixtures:perf`     | Generate 1080p clips in `fixtures/perf` for the 4-layer performance test                      |
-| `npm run fixtures:audio`    | Write synthetic drum patterns + ground truth to `fixtures/audio`                              |
-| `npm run analyze -- <file>` | Run onset detection and beat tracking over an audio file (WAV, or MP3/FLAC/... via ffmpeg)    |
-| `npm run build:link`        | Build the optional Ableton Link module into `native/` (needs Visual Studio C++ Build Tools)   |
-| `npm run build:photodrop`   | On a Mac: build the optional helper that imports videos dragged in from the Photos app        |
-| `npm run dist`              | Build the Windows installer into `dist/` (unsigned; see Installing below)                     |
-| `npm run dist:mac`          | On a Mac: build a `.dmg` and `.zip` for that Mac into `dist/`                                 |
-| `npm run dist:mac-zip`      | On any OS: build macOS zips for Apple silicon and Intel into `dist/` (see Installing (macOS)) |
-| `npm run soak`              | The 60-minute soak test (memory, frame rate, crashes); `-- --minutes 5` for a short run       |
+| Command                     | What it does                                                                                     |
+| --------------------------- | ------------------------------------------------------------------------------------------------ |
+| `npm run dev`               | Start the app with hot reload (control window + output window)                                   |
+| `npm run build`             | Production build into `out/`                                                                     |
+| `npm run preview`           | Run the production build                                                                         |
+| `npm test`                  | Unit tests (Vitest), then build + end-to-end tests (Playwright)                                  |
+| `npm run test:unit`         | Unit tests only                                                                                  |
+| `npm run test:e2e`          | Build, then end-to-end tests that launch the real app                                            |
+| `npm run typecheck`         | TypeScript checks for main/preload and renderer code                                             |
+| `npm run lint`              | ESLint                                                                                           |
+| `npm run format`            | Prettier                                                                                         |
+| `npm run fixtures`          | Regenerate the small committed test media in `fixtures/media`                                    |
+| `npm run fixtures:stress`   | Generate 50 clips in `fixtures/stress` for the stress test                                       |
+| `npm run fixtures:perf`     | Generate 1080p clips in `fixtures/perf` for the 4-layer performance test                         |
+| `npm run fixtures:audio`    | Write synthetic drum patterns + ground truth to `fixtures/audio`                                 |
+| `npm run analyze -- <file>` | Run onset detection and beat tracking over an audio file (WAV, or MP3/FLAC/... via ffmpeg)       |
+| `npm run build:link`        | Build the optional Ableton Link module into `native/` (needs Visual Studio C++ Build Tools)      |
+| `npm run build:photodrop`   | On a Mac: build the optional helper that imports videos and edited photos dragged in from Photos |
+| `npm run dist`              | Build the Windows installer into `dist/` (unsigned; see Installing below)                        |
+| `npm run dist:mac`          | On a Mac: build a `.dmg` and `.zip` for that Mac into `dist/`                                    |
+| `npm run dist:mac-zip`      | On any OS: build macOS zips for Apple silicon and Intel into `dist/` (see Installing (macOS))    |
+| `npm run soak`              | The 60-minute soak test (memory, frame rate, crashes); `-- --minutes 5` for a short run          |
 
 The stress test is skipped until `npm run fixtures:stress` has been run once.
 
@@ -141,12 +141,16 @@ The stress test is skipped until `npm run fixtures:stress` has been run once.
     - **Green / blue screen** keys out a green, blue or custom-color backdrop instead (similarity, smoothness, spill).
     - **Off** makes the whole picture the room.
   - **The two layers:** each has opacity, blend, mute (**M**), **FX** (the same effects and modulators as the clip layers, on that layer only) and **Position in the mix** (under everything, above Background, above Overlay A or B, or on top). By default the room sits above Background and you above Overlay B, so Overlay A and B clips play between the room and you.
+  - **More cameras** (up to five in all): **+ Add a camera…** adds views of the crowd or the booth. Every camera keeps running, so cuts are instant. Click a camera's picture to cut to it on the next beat, or press **Next**.
+    - **Switch on the beat** changes cameras by itself: every beat, 2 beats, bar, or 2, 4 or 8 bars, **In order** or **Shuffle**. Untick **On beat** to leave a camera out. Cameras without a picture are skipped, and if the one showing fails, it moves on at once.
+    - The layers, effects, looks, resolution, fit and delay are shared: they apply to whichever camera is showing. Each added camera has its own **Mirror** and its own split; **Whole picture** (the default for added cameras) shows as **The room**, so put effects for the crowd there.
+    - Several USB cameras need bandwidth: plug them into separate ports rather than one hub, and lower the resolution if one won't start. Added cameras run at up to 30 fps.
   - **Looks:** one click puts a look on the right camera layer: **Neon Outline**, **Ghost Trails**, **Shadow**, **Clone Army**, **Aura** (on you) and **Spotlight** (on the room). They stack, follow the beat on their own, and can be tweaked under **FX**.
   - **Live Cam effects** (in **+ Add effect** on any layer, marked _Live Cam_): **Neon outline** (a glow around you, pulsing every N beats), **Silhouette** (fill you with black, a color or white; it can step colors on the beat), **Clones** (copies to each side that swing out on the beat), **Aura** (a glow and trails rising off you) and **Spotlight** (darken everything except around you). They follow where you are, so they work on the room or even the master; without the camera finding you they do nothing.
   - **Room fill:** the room as it is (with a hole where you are, so muting yourself shows what's underneath), **Blurred**, **A solid color**, or **Nothing**, so you stand in front of your Background clips.
   - **Staying in sync:** **Line up the cut-out with the picture** (on by default) shows the exact frame you were found in, so the edge never trails you; it costs about one camera frame of delay. **Camera delay** (0–500 ms) holds the camera back to line your moves up with the music on the output.
   - **If the camera drops out** (unplugged, or no picture), its last frame stays for a moment and fades out, the status says so, and Veejus tries again every few seconds; plugging it back in brings it straight back.
-  - **MIDI learn** covers the camera switch, the two layers' opacity and mute, and the Looks buttons (and every effect knob on the camera layers).
+  - **MIDI learn** covers cutting to each camera, **Next** and switching on the beat, the camera switch, the two layers' opacity and mute, and the Looks buttons (and every effect knob on the camera layers).
   - When the output starts dropping frames, Veejus finds you less often (15, then 10 times a second) before it lowers the picture quality.
   - Pads, auto-play and shortcuts keep working while the tab is open. Sets save the camera settings, but opening a set never turns the camera on.
 - **Output window** (⚙ Setup → Output, or click the Output pill): what the audience sees. Pick the display and go fullscreen there. **Picture** sets the shape (fill, 16:9, 4:3, 1:1, or 9:16 for vertical screens, with black bars) and the render resolution (native, 1080p, 720p). For streaming, capture the output window in OBS (see `docs/STREAMING_PLAN.md`). Closing it only hides it ("Show output" brings it back). In the output window, **Esc** exits fullscreen and **F11** toggles it.
@@ -181,7 +185,7 @@ For the `.dmg` built on a Mac, drag Veejus to Applications and right-click it �
 - **Permissions:** the first time you pick an audio input, macOS asks to let Veejus use the microphone; Ableton Link may ask for local network access. Change these later in System Settings → Privacy & Security.
 - **System audio:** macOS has no built-in way for apps to capture what the Mac is playing, so the **System audio** source is Windows-only. Install a virtual audio device such as [BlackHole](https://existential.audio/blackhole/), send your music to it (Audio MIDI Setup → multi-output device), and pick BlackHole as the audio input.
 - **Keys:** ⌘ replaces Ctrl (⌘S, ⌘O, ⌘⇧S). In the output window **⌃⌘F** toggles fullscreen (F11 shows the desktop on a Mac). On a laptop keyboard the bank keys are **fn + F1–F4**.
-- **Videos from the Photos app:** drag a video from Photos onto the library and Veejus asks Photos for the video itself (downloading it from iCloud if needed) and keeps a copy in `~/Movies/Veejus/From Photos`. Without the Photos drop helper (`npm run build:photodrop`; not in the zips built on Windows), Photos only hands over a preview frame, so the video arrives as a still: drag it to the Desktop first and drop that file instead.
+- **Videos and edited photos from the Photos app:** drag a video from Photos onto the library and Veejus asks Photos for the video itself (downloading it from iCloud if needed) and keeps a copy in `~/Movies/Veejus/From Photos`. An edited (for example cropped) photo comes in the same way, as a JPEG with your edits, kept in `~/Pictures/Veejus/From Photos`; dropping it again after another edit brings in the new version. Without the Photos drop helper (`npm run build:photodrop`; not in the zips built on Windows), Photos only hands over a preview frame for a video and a HEIC file Veejus can't read for an edited photo: drag the item to the Desktop first and drop that file instead.
 - **Where your data lives:** the autosave and recent-sets list are in `~/Library/Application Support/Veejus`.
 
 ## Installing (Windows)

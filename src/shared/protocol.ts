@@ -12,11 +12,15 @@ import { isAutoPlaySettings, type AutoPlaySettings } from './autoplay'
 import { isOutputOptions, type OutputOptions } from './output'
 import { checkSet, type SetClip, type VeejusSet } from './set'
 import {
+  CAMERA_THUMB_MAX_SIDE,
   isCameraConfig,
   isCameraDeviceList,
+  isCameraInput,
+  isCameraProgram,
   isCameraStatus,
   type CameraConfig,
   type CameraDevice,
+  type CameraProgram,
   type CameraStatus,
 } from './camera'
 import {
@@ -180,6 +184,10 @@ export type ControlToOutput =
   /** Live camera: capture settings and the camera layer's mix. */
   | { type: 'setCamera'; config: CameraConfig }
   | { type: 'requestCameraDevices' }
+  /** Cut to a camera on the next beat; 'next' is the one after the camera showing. */
+  | { type: 'cutCamera'; input: number | 'next' }
+  /** Send small pictures of every camera (while the Live Cam tab is open). */
+  | { type: 'setCameraThumbs'; enabled: boolean }
 
 export interface FrameStatsSnapshot {
   fps: number
@@ -242,7 +250,11 @@ export type OutputToControl =
   | { type: 'health'; health: OutputHealth }
   /** Stop all (or stopping its layer) switched auto-play off. */
   | { type: 'autoPlayStopped' }
-  | { type: 'cameraStatus'; status: CameraStatus }
+  /** `input` is the camera's number (camera 1 if left out). */
+  | { type: 'cameraStatus'; status: CameraStatus; input?: number }
+  | { type: 'cameraProgram'; program: CameraProgram }
+  /** A small picture of one camera (RGBA, top row first). */
+  | { type: 'cameraThumb'; input: number; width: number; height: number; pixels: Uint8Array }
   | { type: 'cameraDevices'; devices: CameraDevice[] }
 
 export interface OutputHealth {
@@ -444,6 +456,10 @@ export function isControlToOutput(v: unknown): v is ControlToOutput {
     case 'requestAudioDevices':
     case 'requestCameraDevices':
       return true
+    case 'cutCamera':
+      return v.input === 'next' || isCameraInput(v.input)
+    case 'setCameraThumbs':
+      return typeof v.enabled === 'boolean'
     case 'setCamera':
       return isCameraConfig(v.config)
     case 'setAudioSource':
@@ -537,7 +553,21 @@ export function isOutputToControl(v: unknown): v is OutputToControl {
     case 'autoPlayStopped':
       return true
     case 'cameraStatus':
-      return isCameraStatus(v.status)
+      return isCameraStatus(v.status) && (v.input === undefined || isCameraInput(v.input))
+    case 'cameraProgram':
+      return isCameraProgram(v.program)
+    case 'cameraThumb':
+      return (
+        isCameraInput(v.input) &&
+        isFiniteNum(v.width) &&
+        isFiniteNum(v.height) &&
+        v.width > 0 &&
+        v.height > 0 &&
+        v.width <= CAMERA_THUMB_MAX_SIDE &&
+        v.height <= CAMERA_THUMB_MAX_SIDE &&
+        v.pixels instanceof Uint8Array &&
+        v.pixels.length === v.width * v.height * 4
+      )
     case 'cameraDevices':
       return isCameraDeviceList(v.devices)
     case 'previewFrame':

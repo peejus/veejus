@@ -68,8 +68,11 @@ const link = new LinkManager(
   linkModulePath(__dirname, app.isPackaged, process.resourcesPath),
   (sample) => outputWin?.webContents.send(Channel.link, sample),
 )
-// Videos dragged in from the Photos app are kept here (see photosDrop.ts).
-const photosDrop = new PhotosDrop(join(app.getPath('videos'), 'Veejus', 'From Photos'))
+// Videos and edited photos dragged in from the Photos app are kept here (see photosDrop.ts).
+const photosDrop = new PhotosDrop({
+  videos: join(app.getPath('videos'), 'Veejus', 'From Photos'),
+  images: join(app.getPath('pictures'), 'Veejus', 'From Photos'),
+})
 let controlWin: BrowserWindow | null = null
 let outputWin: BrowserWindow | null = null
 let quitting = false
@@ -602,7 +605,7 @@ app.whenReady().then(() => {
     photosDrop,
   )
   if (photosDropOff && process.platform === 'darwin')
-    console.warn(`Photos video drops are off: ${photosDropOff}`)
+    console.warn(`Photos drops are off: ${photosDropOff}`)
   controlWin = createControlWindow()
   outputWin = createOutputWindow()
   screen.on('display-added', broadcastOutputState)

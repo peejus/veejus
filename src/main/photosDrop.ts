@@ -1,7 +1,10 @@
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { basename, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
+import { promisify } from 'node:util'
+import { SUPPORTED_EXTENSIONS, isSupportedMedia } from '@shared/mediaTypes'
 
 /** What the native helper reports (native-src/photodrop/photodrop.mm). */
 export type PhotosDropEvent =
@@ -10,19 +13,23 @@ export type PhotosDropEvent =
   | { type: 'failed'; token: string; error: string }
 
 interface PhotosDropAddon {
-  install(destinationDir: string, onEvent: (event: PhotosDropEvent) => void): void
+  install(
+    destinationDir: string,
+    onEvent: (event: PhotosDropEvent) => void,
+    importableExtensions: readonly string[],
+  ): void
 }
 
-/** How long a drop's preview path stays matched to its promised video. */
+/** How long a drop's preview path stays matched to its promised file. */
 const PENDING_TTL_MS = 30 * 60_000
-/** Photos may have to download the video from iCloud first. */
+/** Photos may have to download the original from iCloud first. */
 const RECEIVE_TIMEOUT_MS = 10 * 60_000
 /** A Photos preview path that arrives before its drop was reported waits this long for it. */
 const LATE_PROMISE_WAIT_MS = 1500
 
 const UUID_RE = /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/i
 
-/** True for files inside a Photos library bundle: what Photos drags out as a video's preview. */
+/** True for files inside a Photos library bundle: what Photos drags out in place of an export. */
 export function isPhotosLibraryPath(path: string): boolean {
   return /\.photoslibrary[\\/]/i.test(path)
 }
@@ -34,6 +41,8 @@ export function assetIdFromPreview(previewPath: string): string | null {
 
 interface Pending {
   token: string
+  /** UTI of the promised file. */
+  fileType: string
   at: number
   done: Promise<string>
   resolve: (path: string) => void
@@ -42,17 +51,36 @@ interface Pending {
 
 export interface ResolvedPaths {
   paths: string[]
-  /** One line per dropped Photos video that could not be fetched. */
+  /** One line per dropped Photos item that could not be fetched. */
   warnings: string[]
 }
 
+/** Where kept files go: videos and photos from Photos each get their own folder. */
+export interface PhotosDropDirs {
+  videos: string
+  images: string
+}
+
+/** Converts an image Veejus can't decode (HEIC) to a JPEG at `out`. macOS ships `sips`. */
+export type ImageConverter = (input: string, out: string) => Promise<void>
+
+const sipsToJpeg: ImageConverter = async (input, out) => {
+  await promisify(execFile)('/usr/bin/sips', ['-s', 'format', 'jpeg', input, '--out', out])
+}
+
+function isMovieType(uti: string): boolean {
+  return /movie|video|mpeg-4|quicktime|avi|m4v/i.test(uti)
+}
+
 /**
- * Swaps the preview still Photos drags out for a video with the video itself.
+ * Swaps what Photos drags out for the file Veejus needs:
+ * - a video's JPEG preview frame for the video itself;
+ * - an edited (e.g. cropped) photo's HEIC render for a JPEG export with the edits applied.
  *
- * During a drop the native helper reports each promised movie with the preview path the renderer
- * will also see, then reports where Photos wrote the movie. `resolve` maps dropped paths through
- * that: each preview is replaced by its movie, kept in `videosDir/<asset id>/` so dropping the
- * same video again reuses it.
+ * During a drop the native helper reports each promised file with the library path the renderer
+ * will also see, then reports where Photos wrote the export. `resolve` maps dropped paths through
+ * that: each library path is replaced by its export, kept in `<dir>/<asset id>/`. Dropping the
+ * same item again replaces the kept file, so a later edit in Photos comes through.
  */
 export class PhotosDrop {
   private readonly byPreview = new Map<string, Pending>()
@@ -60,9 +88,9 @@ export class PhotosDrop {
   private readonly waiters = new Map<string, () => void>()
 
   constructor(
-    /** Where finished videos are kept. */
-    private readonly videosDir: string,
+    private readonly dirs: PhotosDropDirs,
     private readonly now: () => number = Date.now,
+    private readonly convert: ImageConverter = sipsToJpeg,
   ) {}
 
   /** Feed one event from the native helper. */
@@ -75,7 +103,14 @@ export class PhotosDrop {
         reject = rej
       })
       done.catch(() => {}) // a drop nobody imports must not raise an unhandled rejection
-      const pending: Pending = { token: event.token, at: this.now(), done, resolve, reject }
+      const pending: Pending = {
+        token: event.token,
+        fileType: event.fileType,
+        at: this.now(),
+        done,
+        resolve,
+        reject,
+      }
       this.prune()
       this.byPreview.set(event.previewPath, pending)
       this.byToken.set(event.token, pending)
@@ -86,10 +121,10 @@ export class PhotosDrop {
     if (!pending) return
     this.byToken.delete(event.token)
     if (event.type === 'received') pending.resolve(event.path)
-    else pending.reject(new Error(event.error || 'Photos could not export the video'))
+    else pending.reject(new Error(event.error || 'Photos could not export it'))
   }
 
-  /** Replace dropped Photos previews with their videos; other paths pass through unchanged. */
+  /** Replace dropped Photos library files with their exports; other paths pass through. */
   async resolve(paths: string[]): Promise<ResolvedPaths> {
     const out: string[] = []
     const warnings: string[] = []
@@ -107,8 +142,9 @@ export class PhotosDrop {
       try {
         out.push(await this.finish(path, pending))
       } catch (err) {
+        const what = isMovieType(pending.fileType) ? 'a video' : 'a photo'
         warnings.push(
-          `Couldn’t get a video from Photos (${err instanceof Error ? err.message : err}). ` +
+          `Couldn’t get ${what} from Photos (${err instanceof Error ? err.message : err}). ` +
             'Drag it to the Desktop first, then drop that file.',
         )
       }
@@ -128,31 +164,32 @@ export class PhotosDrop {
     })
   }
 
-  /** Wait for the movie, then move it to its asset's folder (or reuse one already there). */
+  /** Wait for the export, then keep it in its asset's folder (replacing an older export). */
   private async finish(previewPath: string, pending: Pending): Promise<string> {
-    const folder = join(this.videosDir, assetIdFromPreview(previewPath) ?? pending.token)
-    const existing = await firstFile(folder)
+    const base = isMovieType(pending.fileType) ? this.dirs.videos : this.dirs.images
+    const folder = join(base, assetIdFromPreview(previewPath) ?? pending.token)
 
     let received: string
     try {
       received = await withTimeout(pending.done, RECEIVE_TIMEOUT_MS)
     } catch (err) {
-      if (existing) return existing // an earlier drop of the same video already has it
+      const earlier = await firstFile(folder)
+      if (earlier) return earlier // an earlier drop of the same item already has it
       throw err
     }
-    if (existing) {
-      await rm(dirOf(received), { recursive: true, force: true })
-      return existing
-    }
+
+    await rm(folder, { recursive: true, force: true })
     await mkdir(folder, { recursive: true })
-    const target = join(folder, basename(received))
     try {
-      await rename(received, target)
-    } catch {
-      await copyFile(received, target) // a different volume
+      if (isSupportedMedia(received)) return await moveInto(received, folder)
+      // Photos exports edited photos as JPEG, but an "originals" export can be HEIC.
+      const name = basename(received, extname(received)) + '.jpg'
+      const target = join(folder, name)
+      await this.convert(received, target)
+      return target
+    } finally {
+      await rm(dirOf(received), { recursive: true, force: true })
     }
-    await rm(dirOf(received), { recursive: true, force: true })
-    return target
   }
 
   private prune(): void {
@@ -160,6 +197,16 @@ export class PhotosDrop {
     for (const [path, p] of this.byPreview) if (p.at < cutoff) this.byPreview.delete(path)
     for (const [token, p] of this.byToken) if (p.at < cutoff) this.byToken.delete(token)
   }
+}
+
+async function moveInto(file: string, folder: string): Promise<string> {
+  const target = join(folder, basename(file))
+  try {
+    await rename(file, target)
+  } catch {
+    await copyFile(file, target) // a different volume
+  }
+  return target
 }
 
 function dirOf(path: string): string {
@@ -202,7 +249,7 @@ export function installPhotosDrop(
   if (!existsSync(modulePath)) return 'not built (run npm run build:photodrop)'
   try {
     const addon = createRequire(__filename)(modulePath) as PhotosDropAddon
-    addon.install(incomingDir, (event) => drop.handle(event))
+    addon.install(incomingDir, (event) => drop.handle(event), SUPPORTED_EXTENSIONS)
     return null
   } catch (err) {
     return err instanceof Error ? err.message : String(err)

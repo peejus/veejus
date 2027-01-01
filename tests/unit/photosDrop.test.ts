@@ -16,12 +16,29 @@ let n = 0
 /** A fresh drop: a preview JPEG in a fake Photos library and an incoming folder for the movie. */
 function setup() {
   const dir = join(root, `case-${n++}`)
-  const videos = join(dir, 'From Photos')
+  const videos = join(dir, 'Movies', 'From Photos')
+  const images = join(dir, 'Pictures', 'From Photos')
   const incoming = join(dir, 'incoming')
+  const converted: string[] = []
   mkdirSync(join(LIB, 'resources', 'derivatives', 'masters', '8'), { recursive: true })
   writeFileSync(PREVIEW, 'jpeg')
-  return { videos, incoming, drop: new PhotosDrop(videos) }
+  // Stands in for sips: writes a "JPEG" next to where it was asked.
+  const convert = async (input: string, out: string) => {
+    converted.push(input)
+    writeFileSync(out, `jpeg from ${readFileSync(input, 'utf8')}`)
+  }
+  return {
+    videos,
+    images,
+    incoming,
+    converted,
+    drop: new PhotosDrop({ videos, images }, Date.now, convert),
+  }
 }
+
+/** An edited photo: Photos drags out its HEIC render from resources/renders. */
+const EDITED_ASSET = '486F9507-642C-4502-8D4D-2CE966347DB7'
+const RENDER = join(LIB, 'resources', 'renders', '4', `${EDITED_ASSET}_1_201_a.heic`)
 
 /** What Photos does when a promise is redeemed: write the movie into the token's folder. */
 function writeMovie(incoming: string, token: string, name = 'IMG_3418.MOV'): string {
@@ -78,7 +95,7 @@ describe('PhotosDrop', () => {
     expect(clip?.mime).toBe('video/quicktime')
   })
 
-  it('reuses the kept movie when the same video is dropped again', async () => {
+  it('replaces the kept file when the same item is dropped again (a later edit comes through)', async () => {
     const { videos, incoming, drop } = setup()
     drop.handle({ type: 'promised', token: 'a', previewPath: PREVIEW, fileType: 'public.mpeg-4' })
     drop.handle({ type: 'received', token: 'a', path: writeMovie(incoming, 'a', 'clip.mp4') })
@@ -90,7 +107,45 @@ describe('PhotosDrop', () => {
 
     expect(second.paths).toEqual(first.paths)
     expect(first.paths[0]).toBe(join(videos, ASSET, 'clip.mp4'))
+    expect(readFileSync(first.paths[0]!, 'utf8')).toBe('movie b')
     expect(existsSync(join(incoming, 'b'))).toBe(false)
+  })
+
+  it('swaps an edited photo’s HEIC render for the JPEG export, kept with pictures', async () => {
+    const { images, incoming, converted, drop } = setup()
+    drop.handle({ type: 'promised', token: 'e', previewPath: RENDER, fileType: 'public.jpeg' })
+    drop.handle({ type: 'received', token: 'e', path: writeMovie(incoming, 'e', 'IMG_3244.jpeg') })
+    const { paths, warnings } = await drop.resolve([RENDER])
+
+    expect(paths).toEqual([join(images, EDITED_ASSET, 'IMG_3244.jpeg')])
+    expect(warnings).toEqual([])
+    expect(converted).toEqual([]) // already a JPEG
+
+    const library = new Library()
+    expect(await library.importPaths(paths)).toEqual({ added: 1, skipped: 0 })
+    expect(library.list()[0]).toMatchObject({ kind: 'image', mime: 'image/jpeg' })
+  })
+
+  it('converts an export Veejus can’t decode (HEIC) to JPEG', async () => {
+    const { images, incoming, converted, drop } = setup()
+    drop.handle({ type: 'promised', token: 'h', previewPath: RENDER, fileType: 'public.heic' })
+    const heic = writeMovie(incoming, 'h', 'IMG_3244.HEIC')
+    drop.handle({ type: 'received', token: 'h', path: heic })
+    const { paths } = await drop.resolve([RENDER])
+
+    const jpg = join(images, EDITED_ASSET, 'IMG_3244.jpg')
+    expect(paths).toEqual([jpg])
+    expect(converted).toEqual([heic])
+    expect(readFileSync(jpg, 'utf8')).toBe('jpeg from movie h')
+    expect(existsSync(join(incoming, 'h'))).toBe(false)
+  })
+
+  it('says a photo, not a video, when an edited photo can’t be exported', async () => {
+    const { drop } = setup()
+    drop.handle({ type: 'promised', token: 'x', previewPath: RENDER, fileType: 'public.jpeg' })
+    drop.handle({ type: 'failed', token: 'x', error: 'nope' })
+    const { warnings } = await drop.resolve([RENDER])
+    expect(warnings[0]).toMatch(/Couldn’t get a photo from Photos/)
   })
 
   it('reports a failed export instead of importing the still', async () => {
