@@ -1,4 +1,5 @@
 import { useState, type DragEvent } from 'react'
+import { AutoShapeNote } from './AutoShapeNote'
 import {
   AUTO_STEPS,
   AUTO_STEP_LABELS,
@@ -239,6 +240,7 @@ export function AutoPlayPanel(p: {
           ))}
         </select>
       </label>
+      <AutoShapeNote />
       <label className="field">
         <span className="label">Beat effect</span>
         <select

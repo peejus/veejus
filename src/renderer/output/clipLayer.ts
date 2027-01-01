@@ -1,5 +1,6 @@
 import { placeClip, type Transform } from '@core/placement'
 import { DEFAULT_PLACEMENT, type BlendMode, type KeySettings, type Placement } from '@shared/layers'
+import { effectiveFit } from '@shared/output'
 import type { LayerSettings } from '@shared/protocol'
 import type { LoadedClip, MediaManager } from './media/mediaManager'
 import type { FxPass, Stage, StageTexture } from './stage'
@@ -235,7 +236,8 @@ export class ClipLayer {
 
     if (!p.hasTexture) return
     const { width, height } = this.stage.size
-    const placement = p.placement ?? { ...DEFAULT_PLACEMENT, fit: this.settings.fit }
+    const wanted = p.placement ?? { ...DEFAULT_PLACEMENT, fit: this.settings.fit }
+    const placement = { ...wanted, fit: effectiveFit(this.stage.aspect, wanted.fit) }
     const t = placeClip(tex.width, tex.height, width, height, placement, {
       entranceProgress: o.entranceProgress,
       random: p.random,

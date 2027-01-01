@@ -7,6 +7,7 @@ import { BEAT_WRAP, EFFECT_FS, EFFECT_INDEX } from './effectShader'
 import {
   DEFAULT_OUTPUT_OPTIONS,
   pictureLayout,
+  type Aspect,
   type OutputOptions,
   type PictureLayout,
 } from '@shared/output'
@@ -412,6 +413,10 @@ export class Stage {
 
   setOptions(options: OutputOptions): void {
     this.options = { ...options }
+  }
+
+  get aspect(): Aspect {
+    return this.options.aspect
   }
 
   /** Render at a fraction of the normal size (graceful degradation). */
