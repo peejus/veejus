@@ -12,12 +12,15 @@ import {
   ROOM_FILL_LABELS,
   SEPARATIONS,
   SEPARATION_LABELS,
+  configForInput,
   pickCamera,
+  type CameraConfig,
   type CameraFit,
   type CameraLayerConfig,
   type CameraLayerId,
   type CameraResolution,
   type CameraSlot,
+  type CameraStatus,
   type MaskSettings,
   type RoomFill,
   type Separation,
@@ -27,6 +30,7 @@ import { CAMERA_PRESETS, PRESET_LABELS, type FxScope, type PresetId } from '@sha
 import { hexToRgb, rgbToHex } from '@shared/color'
 import { SmartSlider } from './SmartSlider'
 import { targetKey } from '@shared/midi'
+import { CamerasPanel } from './CamerasPanel'
 import { chainActive } from './FxPanel'
 import type { CameraLink } from './useCamera'
 import type { FxLink } from './useFx'
@@ -40,11 +44,14 @@ export const CAMERA_COLORS: Record<CameraLayerId, string> = {
   camBg: '#8a8aff',
 }
 
-type Summary = { state: 'ok' | 'warn' | 'bad'; text: string }
+export type Summary = { state: 'ok' | 'warn' | 'bad'; text: string }
 
-/** A one-line summary of the camera for the status line. */
-export function cameraSummary(cam: CameraLink): Summary {
-  const s = cam.status
+/** Is any camera split into you and the room? */
+const anySplit = (c: CameraConfig) =>
+  c.separation !== 'off' || c.extras.some((e) => e.separation !== 'off')
+
+/** A one-line summary of a camera for its status line. */
+export function cameraSummary(s: CameraStatus): Summary {
   switch (s.state) {
     case 'running':
       return {
@@ -62,8 +69,11 @@ export function cameraSummary(cam: CameraLink): Summary {
 
 /** How finding you in the picture is going (separation 'person'). */
 function separationSummary(cam: CameraLink): Summary {
-  if (cam.status.state !== 'running') return { state: 'warn', text: 'Starts with the camera' }
-  const s = cam.status.separation
+  if (cam.showing.state !== 'running') return { state: 'warn', text: 'Starts with the camera' }
+  const shown = configForInput(cam.config, cam.program.active)
+  if (shown && shown.separation !== 'person')
+    return { state: 'warn', text: 'Ready; the camera showing isn’t split' }
+  const s = cam.showing.separation
   if (!s || s.state === 'loading') return { state: 'warn', text: 'Loading the model…' }
   if (s.state === 'error') return { state: 'bad', text: `Couldn’t find you: ${s.error ?? 'error'}` }
   const where = s.delegate === 'GPU' ? 'on the GPU' : 'on the CPU'
@@ -91,6 +101,7 @@ interface Props {
 export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
   const { config, devices } = cam
   const on = config.enabled
+  const several = config.extras.length > 0
   // Show the camera that will actually open: the chosen one if present, else "default".
   const selected = pickCamera(devices, config) ?? DEFAULT_DEVICE
   const missing = !!config.deviceLabel && selected === DEFAULT_DEVICE && devices.length > 0
@@ -99,7 +110,7 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
     <div className="livecam" data-testid="livecam-view">
       <section className="panel livecam-camera" aria-label="Camera">
         <div className="livecam-header">
-          <h2>Camera</h2>
+          <h2>{several ? 'Camera 1' : 'Camera'}</h2>
           <button
             className={`livecam-power${on ? ' on' : ''}`}
             aria-pressed={on}
@@ -107,10 +118,20 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
             data-learn={targetKey({ kind: 'camToggle' })}
             onClick={() => cam.set({ enabled: !on })}
           >
-            {on ? '● Camera on' : 'Turn camera on'}
+            {several
+              ? on
+                ? '● Cameras on'
+                : 'Turn cameras on'
+              : on
+                ? '● Camera on'
+                : 'Turn camera on'}
           </button>
         </div>
-        <Status testId="camera-status" dataState={cam.status.state} {...cameraSummary(cam)} />
+        <Status
+          testId="camera-status"
+          dataState={cam.status.state}
+          {...cameraSummary(cam.status)}
+        />
         <div className="livecam-grid">
           <label>
             Camera
@@ -124,7 +145,11 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
               >
                 <option value={DEFAULT_DEVICE}>System default camera</option>
                 {devices.map((d) => (
-                  <option key={d.deviceId} value={d.deviceId}>
+                  <option
+                    key={d.deviceId}
+                    value={d.deviceId}
+                    disabled={config.extras.some((e) => cam.assigned[e.input] === d.deviceId)}
+                  >
                     {d.label}
                   </option>
                 ))}
@@ -140,7 +165,8 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
             </span>
             {missing && (
               <span className="hint">
-                “{config.deviceLabel}” isn’t connected; using the default camera.
+                “{config.deviceLabel}” isn’t connected
+                {several ? '.' : '; using the default camera.'}
               </span>
             )}
           </label>
@@ -199,8 +225,11 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
           Any camera your computer sees works: a webcam, a capture card, or a phone or OBS virtual
           camera. The camera only runs while it’s on here, and opening a set never turns it on. If
           your moves look early against the music on the output, add a camera delay.
+          {several && ' Resolution, fit and delay apply to every camera.'}
         </p>
       </section>
+
+      <CamerasPanel cam={cam} />
 
       <SeparationPanel cam={cam} />
 
@@ -216,7 +245,7 @@ export function LiveCamView({ cam, fx, fxOpen, onFx }: Props) {
           fxOpen={fxOpen}
           onFx={onFx}
           note={
-            config.separation === 'off'
+            !anySplit(config)
               ? 'Turn on separation above to draw yourself apart from the room.'
               : undefined
           }
@@ -288,7 +317,7 @@ const LOOKS = Object.keys(CAMERA_PRESETS) as PresetId[]
 
 /** One-click Live Cam looks: each toggles a preset on the camera layer it's made for. */
 function Looks({ cam, fx }: { cam: CameraLink; fx: FxLink }) {
-  const separated = cam.config.separation !== 'off'
+  const separated = anySplit(cam.config)
   return (
     <section className="panel livecam-looks" aria-label="Looks">
       <h2>Looks</h2>
@@ -320,7 +349,7 @@ function Looks({ cam, fx }: { cam: CameraLink; fx: FxLink }) {
   )
 }
 
-function Status(p: Summary & { testId: string; dataState: string }) {
+export function Status(p: Summary & { testId: string; dataState: string }) {
   return (
     <p
       className={`livecam-status ${p.state}`}
@@ -337,6 +366,8 @@ type KeyChoice = 'green' | 'blue' | 'custom'
 
 function SeparationPanel({ cam }: { cam: CameraLink }) {
   const { config } = cam
+  const uses = (s: Separation) =>
+    config.separation === s || config.extras.some((e) => e.separation === s)
   const m = config.mask
   const k = config.key
   const keyChoice: KeyChoice =
@@ -396,11 +427,17 @@ function SeparationPanel({ cam }: { cam: CameraLink }) {
           ))}
         </select>
       </div>
-      {config.separation === 'person' && (
+      {config.extras.length > 0 && (
+        <p className="hint">
+          The choice here is for camera 1; the others have their own above. The settings below are
+          shared.
+        </p>
+      )}
+      {uses('person') && (
         <>
           <Status
             testId="separation-status"
-            dataState={cam.status.separation?.state ?? 'off'}
+            dataState={cam.showing.separation?.state ?? 'off'}
             {...separationSummary(cam)}
           />
           <div className="livecam-grid">
@@ -425,7 +462,7 @@ function SeparationPanel({ cam }: { cam: CameraLink }) {
           </p>
         </>
       )}
-      {config.separation === 'key' && (
+      {uses('key') && (
         <div className="livecam-grid">
           <label>
             Screen color

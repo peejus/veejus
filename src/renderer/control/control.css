@@ -116,7 +116,7 @@ body {
 .swatches {
   display: flex;
   gap: 8px;
-  margin-top: 12px;
+  margin-bottom: 12px;
 }
 
 .swatch {
@@ -2855,4 +2855,113 @@ button.slider-value:disabled {
 }
 .livecam-footnote {
   margin: 0;
+}
+
+/* Several cameras: a tile for each, and switching between them on the beat. */
+.livecam-count {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.camera-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 8px;
+}
+.camera-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+}
+.camera-tile.next {
+  border-color: #ffb31a;
+}
+.camera-tile.live {
+  border-color: var(--bad);
+}
+.camera-tile-picture {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+.camera-tile-picture canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.camera-tile-picture canvas.mirrored {
+  transform: scaleX(-1);
+}
+.camera-tile-picture canvas.off {
+  opacity: 0.25;
+}
+.camera-tile-number,
+.camera-tile-badge {
+  position: absolute;
+  top: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgb(0 0 0 / 70%);
+  color: #fff;
+}
+.camera-tile-number {
+  left: 4px;
+}
+.camera-tile-badge {
+  right: 4px;
+}
+.camera-tile.live .camera-tile-badge {
+  background: #c81e32;
+}
+.camera-tile-status {
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.camera-tile-status.bad {
+  color: var(--bad);
+  white-space: normal;
+}
+.camera-tile select {
+  width: 100%;
+  min-width: 0;
+}
+.livecam .camera-tile-note {
+  margin: 0;
+}
+.camera-tile-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: auto;
+  font-size: 12px;
+}
+.camera-tile-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 24px;
+}
+.camera-tile-name button {
+  padding: 2px 6px;
+}
+.camera-switching {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
 }

@@ -19,6 +19,9 @@ export class Segmenter {
   private worker: Worker | null = null
   private status: SeparationStatus | null = null
   private inFlight = false
+  /** Counts resets: a mask of a frame sent before the last one belongs to another picture. */
+  private epoch = 0
+  private sentEpoch = 0
   private lastSentAt = -Infinity
   private texture: StageTexture | null = null
   private textureGeneration = -1
@@ -86,6 +89,7 @@ export class Segmenter {
 
   /** Forget the mask (new camera): you show again once the next one arrives. */
   reset(): void {
+    this.epoch++
     this.hasMask = false
     this.pending = null
     this.maskSeq = null
@@ -112,6 +116,7 @@ export class Segmenter {
         break
       case 'mask': {
         this.inFlight = false
+        if (this.sentEpoch !== this.epoch) break
         this.pending = { data: msg.data, width: msg.width, height: msg.height, seq: msg.seq }
         this.masksReceived++
         this.lastMaskSize = { width: msg.width, height: msg.height }
@@ -149,6 +154,7 @@ export class Segmenter {
     if (w <= 0 || h <= 0) return false
     this.inFlight = true
     this.lastSentAt = now
+    const epoch = (this.sentEpoch = this.epoch)
     const worker = this.worker
     const height = Math.max(16, Math.round((MASK_WIDTH * h) / w))
     createImageBitmap(source, {
@@ -158,6 +164,10 @@ export class Segmenter {
     })
       .then((frame) => {
         if (worker !== this.worker) return frame.close()
+        if (epoch !== this.epoch) {
+          this.inFlight = false
+          return frame.close()
+        }
         this.post({ type: 'frame', frame, ts: now, seq, smoothing: this.smoothing }, [frame])
       })
       .catch(() => {

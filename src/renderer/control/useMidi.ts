@@ -59,6 +59,8 @@ export interface MidiActions {
   setCamOpacity(layer: CameraLayerId, v: number): void
   toggleCamMute(layer: CameraLayerId): void
   toggleLook(look: PresetId): void
+  cutCamera(input: number | 'next'): void
+  toggleCameraSwitching(): void
 }
 
 /** Pad LEDs for the current bank. */
@@ -288,6 +290,15 @@ export function useMidi(actions: MidiActions, leds: PadLeds): MidiLink {
                 break
               case 'camLook':
                 a.toggleLook(t.look)
+                break
+              case 'camCut':
+                a.cutCamera(t.input)
+                break
+              case 'camNext':
+                a.cutCamera('next')
+                break
+              case 'camSwitching':
+                a.toggleCameraSwitching()
                 break
             }
         }

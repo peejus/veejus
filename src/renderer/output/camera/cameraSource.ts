@@ -14,6 +14,16 @@ export interface CameraEvents {
   onDevices(devices: CameraDevice[]): void
 }
 
+/** How one of several cameras is opened. */
+export interface CameraOptions {
+  /** The device to open, out of those present (so no two cameras take the same one). */
+  pick?(devices: CameraDevice[]): string | null
+  /** Open only the picked camera: without it, say so rather than show the system default. */
+  strict?(): boolean
+  /** Frame rate asked of the camera. */
+  frameRate?: number
+}
+
 /** How often the measured camera frame rate is refreshed in the status, ms. */
 const FPS_WINDOW_MS = 1000
 /** A running camera that sends nothing for this long counts as lost. */
@@ -86,11 +96,28 @@ export class CameraSource {
   constructor(
     private readonly stage: Stage,
     private readonly events: CameraEvents,
+    private readonly options: CameraOptions = {},
   ) {
     this.video = document.createElement('video')
     this.video.muted = true
     this.video.playsInline = true
-    navigator.mediaDevices?.addEventListener('devicechange', () => void this.onDeviceChange())
+    navigator.mediaDevices?.addEventListener('devicechange', this.onDeviceChange)
+  }
+
+  /** Stop for good and free everything (a camera that was removed). */
+  dispose(): void {
+    navigator.mediaDevices?.removeEventListener('devicechange', this.onDeviceChange)
+    this.config = { ...this.config, enabled: false }
+    this.stop()
+    if (this.texture && this.textureGeneration === this.stage.generation)
+      this.stage.deleteTexture(this.texture)
+    this.texture = null
+  }
+
+  private pick(): string | null {
+    return this.options.pick
+      ? this.options.pick(this.devices)
+      : pickCamera(this.devices, this.config)
   }
 
   get currentStatus(): CameraStatus {
@@ -258,16 +285,25 @@ export class CameraSource {
       if (token !== this.token) return
       // Found by id or name: open exactly that one. Otherwise prefer the saved id, falling back
       // to the default (before permission, device names and ids may not be readable yet).
-      const picked = pickCamera(this.devices, this.config)
+      const picked = this.pick()
       const wanted = picked ?? this.config.deviceId
+      const strict = this.options.strict?.() ?? false
+      if (strict && !picked && this.devices.length > 0)
+        throw new DOMException('not connected', 'OverconstrainedError')
       const { width, height } = resolutionSize(this.config.resolution)
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
-          deviceId: picked ? { exact: picked } : wanted ? { ideal: wanted } : undefined,
+          deviceId: picked
+            ? { exact: picked }
+            : wanted
+              ? strict
+                ? { exact: wanted }
+                : { ideal: wanted }
+              : undefined,
           width: { ideal: width },
           height: { ideal: height },
-          frameRate: { ideal: 60 },
+          frameRate: { ideal: this.options.frameRate ?? 60 },
         },
       })
       if (token !== this.token) {
@@ -298,7 +334,7 @@ export class CameraSource {
       // camera is another one than we got, open it instead (once).
       await this.listDevices()
       if (token !== this.token) return
-      const better = pickCamera(this.devices, this.config)
+      const better = this.pick()
       if (!retried && !picked && better && better !== s.deviceId) void this.start(true)
     } catch (err) {
       if (token !== this.token) return
@@ -376,11 +412,7 @@ export class CameraSource {
         ? this.texture
         : null
     }
-    // Running, but no frames for a while (a capture card with no signal, a stuck driver).
-    if (performance.now() - this.lastFrameAt > STALL_MS) {
-      this.lose('No picture from the camera. Trying again…', this.status.label)
-      return this.frameTexture(mipmaps, pick)
-    }
+    if (this.checkStall()) return this.frameTexture(mipmaps, pick)
     if (!this.texture || this.textureGeneration !== this.stage.generation) {
       this.texture = this.stage.createTexture()
       this.textureGeneration = this.stage.generation
@@ -422,6 +454,14 @@ export class CameraSource {
     return this.hasTexture ? tex : null
   }
 
+  /** Running, but no frames for a while (a capture card with no signal, a stuck driver)? */
+  checkStall(): boolean {
+    if (this.status.state !== 'running' || performance.now() - this.lastFrameAt <= STALL_MS)
+      return false
+    this.lose('No picture from the camera. Trying again…', this.status.label)
+    return true
+  }
+
   async listDevices(): Promise<CameraDevice[]> {
     try {
       const all = await navigator.mediaDevices.enumerateDevices()
@@ -436,7 +476,7 @@ export class CameraSource {
   }
 
   /** A camera was plugged in or removed: refresh the list, and retry if ours came back. */
-  private async onDeviceChange(): Promise<void> {
+  private readonly onDeviceChange = async (): Promise<void> => {
     await this.listDevices()
     if (this.config.enabled && this.status.state === 'error') void this.start()
   }

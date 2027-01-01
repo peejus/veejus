@@ -10,7 +10,7 @@ import {
   type FxScope,
   type PresetId,
 } from './fx'
-import { CAMERA_LAYER_IDS, type CameraLayerId } from './camera'
+import { CAMERA_LAYER_IDS, isCameraInput, type CameraLayerId } from './camera'
 
 // ---- Messages -------------------------------------------------------------------
 
@@ -64,6 +64,11 @@ export type MidiTarget =
   | { kind: 'camOpacity'; layer: CameraLayerId }
   | { kind: 'camMute'; layer: CameraLayerId }
   | { kind: 'camLook'; look: PresetId }
+  /** Cut to a camera (1..5) on the next beat. */
+  | { kind: 'camCut'; input: number }
+  | { kind: 'camNext' }
+  /** Changing cameras on the beat, on / off. */
+  | { kind: 'camSwitching' }
 
 /** Targets that take a continuous value (faders, knobs) rather than a press. */
 export const isContinuous = (t: MidiTarget) =>
@@ -124,6 +129,12 @@ export function targetLabel(
       return `${CAM_LAYER_LABELS[t.layer]} mute`
     case 'camLook':
       return `Look: ${PRESET_LABELS[t.look].label}`
+    case 'camCut':
+      return `Cut to camera ${t.input}`
+    case 'camNext':
+      return 'Next camera'
+    case 'camSwitching':
+      return 'Switch cameras on the beat'
   }
 }
 
@@ -320,7 +331,11 @@ export function isMidiTarget(v: unknown): v is MidiTarget {
       return CAMERA_LAYER_IDS.includes(v.layer as CameraLayerId)
     case 'camLook':
       return !!CAMERA_PRESETS[v.look as PresetId]
+    case 'camCut':
+      return isCameraInput(v.input)
     case 'camToggle':
+    case 'camNext':
+    case 'camSwitching':
     case 'bankNext':
     case 'bankPrev':
     case 'quantizeCycle':

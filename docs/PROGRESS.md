@@ -2070,3 +2070,20 @@ Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradati
 - The soak ran 15 minutes, not 60, and with the fake camera; a long run with a real camera is worth doing before a show.
 - With sync on, the camera picture runs about one frame (33–50 ms) behind live; switch sync off for the lowest latency.
 - Buffering keeps copies of recent frames: at 1080p, a 500 ms delay holds about 30 frames (about 250 MB of GPU memory at 60 fps). Keep the delay as short as works.
+
+## Several cameras, switched on the beat (1.2.0, 2026-12-31)
+
+- Up to five cameras at once, with a picture of each in the Live Cam tab. Cuts by hand land on the next beat; automatic switching runs every 1 to 32 beats, in order or shuffled.
+- The camera layers, effects and looks are shared, so they carry on across a cut. Sets save the cameras and switching; older sets open with one camera and switching off.
+- MIDI targets: cut to camera 1–5, next camera, switching on / off.
+- The segmentation model does one warm-up run before it reports ready.
+
+### Tests
+
+- Unit: `tests/unit/multiCamera.test.ts` (17). End-to-end: `tests/e2e/multicam.spec.ts` (8), with five of Chromium's fake cameras.
+
+### Known limits
+
+- Tested with fake cameras only. Five real USB cameras depend on the computer's USB bandwidth.
+- Cuts are hard cuts; there is no crossfade.
+- On this Mac, `livecam.spec.ts` "neon outline glows just outside you" fails (51, expects over 60). It fails the same way without these changes.
