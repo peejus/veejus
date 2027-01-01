@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { AutoShapeNote } from './AutoShapeNote'
 import {
   LOOP_BEATS,
   START_AT_LABELS,
@@ -94,20 +95,23 @@ function PositionEditor({ p, set }: { p: Placement; set: (patch: Partial<Placeme
         </select>
       </label>
       {p.anchor === 'full' || p.anchor === 'leftHalf' || p.anchor === 'rightHalf' ? (
-        <label className="field">
-          <span className="label">Fit</span>
-          <select
-            aria-label="Placement fit"
-            value={p.fit}
-            onChange={(e) => set({ fit: e.target.value as FitMode })}
-          >
-            {FIT_MODES.map((f) => (
-              <option key={f} value={f}>
-                {f[0]!.toUpperCase() + f.slice(1)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <>
+          <label className="field">
+            <span className="label">Fit</span>
+            <select
+              aria-label="Placement fit"
+              value={p.fit}
+              onChange={(e) => set({ fit: e.target.value as FitMode })}
+            >
+              {FIT_MODES.map((f) => (
+                <option key={f} value={f}>
+                  {f[0]!.toUpperCase() + f.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <AutoShapeNote />
+        </>
       ) : (
         <Range
           label="Size"

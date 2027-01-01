@@ -24,6 +24,7 @@ import {
   type MainResponse,
   type OutputWindowState,
 } from '@shared/protocol'
+import { FullscreenControl, moveUntilLanded } from './fullscreen'
 import { Library } from './library'
 import { LinkManager, linkModulePath } from './link'
 import { PhotosDrop, installPhotosDrop, photosDropModulePath } from './photosDrop'
@@ -75,6 +76,7 @@ const photosDrop = new PhotosDrop({
 })
 let controlWin: BrowserWindow | null = null
 let outputWin: BrowserWindow | null = null
+let outputFullscreen: FullscreenControl | null = null
 let quitting = false
 
 function loadPage(win: BrowserWindow, page: 'control' | 'output'): void {
@@ -150,6 +152,8 @@ function createOutputWindow(): BrowserWindow {
       backgroundThrottling: false,
     },
   })
+  const fullscreen = new FullscreenControl(win)
+  outputFullscreen = fullscreen
   win.setMenu(null)
   lockDown(win)
   win.once('ready-to-show', () => {
@@ -161,10 +165,13 @@ function createOutputWindow(): BrowserWindow {
   win.on('close', (e) => {
     if (quitting) return
     e.preventDefault()
-    if (win.isFullScreen()) win.setFullScreen(false)
+    void fullscreen.set(false)
     win.hide()
   })
-  win.on('closed', () => (outputWin = null))
+  win.on('closed', () => {
+    outputWin = null
+    outputFullscreen = null
+  })
   // A crashed output reloads in place (same display, still fullscreen); the black window
   // background shows meanwhile, never the desktop.
   recoverOnCrash(win, 'output')
@@ -181,10 +188,10 @@ function createOutputWindow(): BrowserWindow {
     if (input.type !== 'keyDown') return
     if (input.key === 'Escape' && win.isFullScreen()) {
       e.preventDefault()
-      win.setFullScreen(false)
+      void fullscreen.set(false)
     } else if (input.key === 'F11' || (input.meta && input.control && input.code === 'KeyF')) {
       e.preventDefault()
-      win.setFullScreen(!win.isFullScreen())
+      void fullscreen.toggle()
     }
   })
 
@@ -225,44 +232,35 @@ function broadcastOutputState(): void {
   }
 }
 
-function setFullscreenAndWait(win: BrowserWindow, target: boolean): Promise<void> {
-  if (win.isFullScreen() === target) return Promise.resolve()
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer)
-      resolve()
-    }
-    const timer = setTimeout(() => {
-      win.removeListener('enter-full-screen', done)
-      win.removeListener('leave-full-screen', done)
-      resolve()
-    }, 1500)
-    if (target) win.once('enter-full-screen', done)
-    else win.once('leave-full-screen', done)
-    win.setFullScreen(target)
-  })
-}
-
 async function moveOutputToDisplay(displayId: number): Promise<void> {
   const win = outputWin
-  if (!win) throw new Error('Output window is not available')
+  const fullscreen = outputFullscreen
+  if (!win || !fullscreen) throw new Error('Output window is not available')
   const display = screen.getAllDisplays().find((d) => d.id === displayId)
   if (!display) throw new Error(`Unknown display ${displayId}`)
 
   const wasFullscreen = win.isFullScreen()
-  await setFullscreenAndWait(win, false)
+  // Overruled meanwhile (Esc, or another move)? Then leave the window to that.
+  if (wasFullscreen && !(await fullscreen.set(false))) return
   const area = display.workArea
   const [w = 960, h = 540] = win.getSize()
   const width = Math.min(w, area.width)
   const height = Math.min(h, area.height)
-  win.setBounds({
+  const bounds = {
     x: Math.round(area.x + (area.width - width) / 2),
     y: Math.round(area.y + (area.height - height) / 2),
     width,
     height,
-  })
+  }
+  const landed = await moveUntilLanded(
+    () => !win.isDestroyed() && win.setBounds(bounds),
+    () => win.isDestroyed() || screen.getDisplayMatching(win.getBounds()).id === displayId,
+  )
+  if (win.isDestroyed()) return
+  if (!landed) console.warn('[veejus] the output did not reach the other display')
   if (!win.isVisible()) win.show()
-  if (wasFullscreen) await setFullscreenAndWait(win, true)
+  if (wasFullscreen) await fullscreen.set(true)
+  broadcastOutputState()
 }
 
 function broadcastLibrary(): void {
@@ -426,7 +424,7 @@ async function handleMainRequest(req: MainRequest): Promise<MainResponse> {
     case 'setOutputFullscreen':
       if (!outputWin) throw new Error('Output window is not available')
       if (!outputWin.isVisible()) outputWin.show()
-      await setFullscreenAndWait(outputWin, req.fullscreen)
+      await outputFullscreen?.set(req.fullscreen)
       return { type: 'outputState', state: outputState() }
     case 'showOutput':
       if (!outputWin) outputWin = createOutputWindow()
@@ -562,10 +560,10 @@ function registerIpc(): void {
     if (!fromOutput(e) || !isOutputCommand(cmd) || !outputWin) return
     switch (cmd.type) {
       case 'exitFullscreen':
-        outputWin.setFullScreen(false)
+        void outputFullscreen?.set(false)
         break
       case 'toggleFullscreen':
-        outputWin.setFullScreen(!outputWin.isFullScreen())
+        void outputFullscreen?.toggle()
         break
       case 'link':
         link.setEnabled(cmd.enabled, cmd.bpm)

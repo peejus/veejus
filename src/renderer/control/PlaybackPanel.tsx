@@ -1,3 +1,4 @@
+import { AutoShapeNote } from './AutoShapeNote'
 import {
   FIT_MODES,
   SPEED_MAX,
@@ -143,6 +144,7 @@ export function ClipInspector({ clip, settings, onChange, library, onPlay, onSto
           ))}
         </select>
       </label>
+      <AutoShapeNote />
       <p className="hint">These apply to clips played from the library. Clips are muted.</p>
     </div>
   )

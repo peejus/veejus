@@ -218,8 +218,10 @@ function OutputSetup(p: Props) {
           </select>
         </label>
         <p className="hint">
-          A shape other than “Fill” adds black bars (for projectors, LED walls or vertical screens).
-          A lower resolution eases the GPU; the picture is scaled up to fit.
+          <b>Auto</b> reads the shape of each photo, GIF and video and shows it whole, as large as
+          the screen allows: nothing is cropped or stretched. It overrides each clip’s own fit. The
+          fixed shapes add black bars (for projectors, LED walls or vertical screens). A lower
+          resolution eases the GPU; the picture is scaled up to fit.
         </p>
       </section>
 

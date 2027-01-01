@@ -155,7 +155,7 @@ The stress test is skipped until `npm run fixtures:stress` has been run once.
   - **MIDI learn** covers cutting to each camera, **Next** and switching on the beat, the camera switch, the two layers' opacity and mute, and the Looks buttons (and every effect knob on the camera layers).
   - When the output starts dropping frames, Veejus finds you less often (15, then 10 times a second) before it lowers the picture quality.
   - Pads, auto-play and shortcuts keep working while the tab is open. Sets save the camera settings, but opening a set never turns the camera on.
-- **Output window** (⚙ Setup → Output, or click the Output pill): what the audience sees. Pick the display and go fullscreen there. **Picture** sets the shape (fill, 16:9, 4:3, 1:1, or 9:16 for vertical screens, with black bars) and the render resolution (native, 1080p, 720p). For streaming, capture the output window in OBS (see `docs/STREAMING_PLAN.md`). Closing it only hides it ("Show output" brings it back). In the output window, **Esc** exits fullscreen and **F11** toggles it.
+- **Output window** (⚙ Setup → Output, or click the Output pill): what the audience sees. Pick the display and go fullscreen there. **Picture** sets the shape: **Fill the screen**; **Auto (match each photo)**, which detects the shape of each photo, GIF and video and shows it whole, as large as the screen allows, whatever its own fit setting; or 16:9, 4:3, 1:1 or 9:16 (for vertical screens) with black bars. It also sets the render resolution (native, 1080p, 720p). For streaming, capture the output window in OBS (see `docs/STREAMING_PLAN.md`). Closing it only hides it ("Show output" brings it back). In the output window, **Esc** exits fullscreen and **F11** toggles it.
 
 ### Video decoding
 
