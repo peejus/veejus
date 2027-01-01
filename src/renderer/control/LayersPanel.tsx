@@ -77,7 +77,7 @@ interface MixerProps {
   layers: LayersLink
   fx: FxLink
   clips: ClipInfo[]
-  /** Which chain the context panel is showing, if any. */
+  /** Which chain's looks are showing, if any. */
   fxOpen: FxScope | null
   onFx(scope: FxScope): void
 }

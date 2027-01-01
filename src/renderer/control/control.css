@@ -2965,3 +2965,68 @@ button.slider-value:disabled {
   gap: 8px;
   margin-bottom: 12px;
 }
+
+/* Show tab: looks and effects per layer, above the library. */
+.show-fx {
+  border-left: 4px solid var(--layer-color);
+}
+.show-fx-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.show-fx-header h2 {
+  margin: 0;
+}
+.show-fx-header > .subtle {
+  margin-left: auto;
+}
+.show-fx-header .segmented button {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.show-fx-header .segmented button.on {
+  box-shadow: inset 0 -3px 0 var(--layer-color);
+}
+.show-fx-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--ok);
+}
+.show-fx .fx-presets {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+.show-fx .fx-preset {
+  min-width: 0;
+}
+.show-fx .fx-preset-hint {
+  /* One line each, so every look fits above the library; the tooltip has the rest. */
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.show-fx .fx-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+.show-fx .fx-item {
+  min-width: 0;
+  margin-top: 0;
+}
+.show-fx .fx-cards {
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+}
+.show-fx .fx-add-button {
+  width: auto;
+}
+.show-fx .hint {
+  margin: 8px 0 0;
+}

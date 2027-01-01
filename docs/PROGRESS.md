@@ -2093,3 +2093,9 @@ Asked for: Phase D of the Live Cam plan: MIDI for the camera, graceful degradati
 - **Snow** effect (FX → **+ Add effect**) and **Snowfall** preset, on any layer or Master: Intensity (light to heavy), Wind, Beats per gust and Fall speed.
 - One shader pass: 13 layers of flakes with parallax, every other layer joining in above half intensity. Each gust moves the snow from one side to the other, fastest on the beat. Flakes come from whole-number hashing, so the picture is the same on every GPU.
 - End-to-end (`photofx.spec.ts`, now 11 tests): 1,800 pixels a frame compared with the same formula at the beat the frame was drawn, with and without wind; coverage is nothing at 0 and grows from light to heavy. At full intensity: 60 fps at 1920×1016, no dropped frames.
+
+## Looks in the main column (1.4.0, 2026-12-31)
+
+- The Show tab's effects moved from the right sidebar to a **Looks** section between the mixer and the library (`ShowFx.tsx`), styled like the Live Cam looks: a tab per layer and Master, one-click looks, and the effect settings side by side underneath. It can be folded away, and remembers that.
+- **FX** on a mixer strip selects that layer and scrolls its looks into view. The sidebar keeps the pad, clip and auto-play panels, and still shows effects for the two Live Cam layers.
+- `FxPanel.tsx` is split into `LookButtons` and `ChainEditor`, shared by both places.

@@ -42,8 +42,10 @@ function geometry() {
 }
 
 test('dragging the grip up makes the library taller and keeps it in view', async () => {
-  const before = await geometry()
   const grip = h.control.getByRole('separator', { name: 'Resize library' })
+  // With the looks showing, the library may start below the fold.
+  await grip.scrollIntoViewIfNeeded()
+  const before = await geometry()
   const box = (await grip.boundingBox())!
   const x = box.x + box.width / 2
   const y = box.y + box.height / 2
